@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+"""
+FastAPI Backend for Bangalore City AI Agent System
+Exposes Agent-1 and Agent-2 functionality through REST API endpoints
+"""
+
+from fastapi import FastAPI, HTTPException, BackgroundTasks
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+from typing import Dict, Any, Optional, List
+import uvicorn
+import logging
+from datetime import datetime
+import asyncio
+import json
+
+# Import our agents and services
+from agents.agent1 import query_agent
+from agents.agent2 import data_processing_agent
+from service.data_service import data_service
+
+# Configure logging
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+# FastAPI app
+app = FastAPI(
+    title="Bangalore City AI Agent API",
+    description="REST API for Bangalore City AI Agent System with real-time data processing",
+    version="1.0.0"
+)
+
+# Configure CORS for frontend communication
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],  # React dev server
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Request/Response Models
+class QueryRequest(BaseModel):
+    question: str
+    context: Optional[Dict[str, Any]] = None
+
+class QueryResponse(BaseModel):
+    status: str
+    response: str
+    query: str
+    agent: str
+    timestamp: str
+    tools_used: Optional[List[str]] = None
+    error: Optional[str] = None
+
+class DataProcessingRequest(BaseModel):
+    data: Dict[str, Any]
+
+class DataProcessingResponse(BaseModel):
+    status: str
+    decision: str
+    credibility_score: float
+    agent: str
+    timestamp: str
+    error: Optional[str] = None
+
+class ServiceStatusResponse(BaseModel):
+    service_status: str
+    fetch_interval: int
+    last_fetch_time: Optional[str]
+    fetch_cycle_count: int
+    vector_store_stats: Dict[str, Any]
+    timestamp: str
+
+# Health check endpoint
+@app.get("/")
+async def root():
+    return {
+        "message": "Bangalore City AI Agent API",
+        "status": "operational",
+        "timestamp": datetime.now().isoformat(),
+        "endpoints": {
+            "query": "/api/v1/query",
+            "process_data": "/api/v1/process-data",
+            "service_status": "/api/v1/service/status",
+            "weather": "/api/v1/weather/{location}",
+            "traffic": "/api/v1/traffic/{area}",
+            "places": "/api/v1/places/{place_type}/{location}"
+        }
+    }
+
+# Agent-1 Query Endpoint
+@app.post("/api/v1/query", response_model=QueryResponse)
+async def query_agent_endpoint(request: QueryRequest):
+    """
+    Query Agent-1 with a natural language question about Bangalore
+    """
+    try:
+        logger.info(f"Received query: {request.question}")
+        
+        # Process query through Agent-1
+        result = query_agent.query(request.question, request.context)
+        
+        response = QueryResponse(
+            status=result["status"],
+            response=result.get("response", ""),
+            query=result["query"],
+            agent=result["agent"],
+            timestamp=datetime.now().isoformat(),
+            tools_used=result.get("tools_used", []),
+            error=result.get("error")
+        )
+        
+        logger.info(f"Query processed successfully: {request.question[:50]}...")
+        return response
+        
+    except Exception as e:
+        logger.error(f"Error processing query: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error processing query: {str(e)}"
+        )
+
+# Quick endpoints for common queries
+@app.get("/api/v1/weather/{location}")
+async def get_weather(location: str):
+    """Get weather information for a specific location"""
+    try:
+        result = query_agent.get_weather_update(location)
+        return result
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/v1/traffic/{area}")
+async def get_traffic(area: str):
+    """Get traffic conditions for a specific area"""
+    try:
+        result = query_agent.get_traffic_update(area)
+        return result
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/v1/places/{place_type}/{location}")
+async def find_places(place_type: str, location: str):
+    """Find places of a specific type near a location"""
+    try:
+        result = query_agent.find_places(place_type, location)
+        return result
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+# Agent-2 Data Processing Endpoint
+@app.post("/api/v1/process-data", response_model=DataProcessingResponse)
+async def process_data_endpoint(request: DataProcessingRequest):
+    """
+    Process data through Agent-2 for fact-checking and verification
+    """
+    try:
+        logger.info(f"Processing data: {request.data.get('id', 'unknown')}")
+        
+        # Process data through Agent-2
+        result = data_processing_agent.process_data(request.data)
+        
+        response = DataProcessingResponse(
+            status=result["status"],
+            decision=result.get("decision", "unknown"),
+            credibility_score=result.get("credibility_score", 0.0),
+            agent=result["agent"],
+            timestamp=datetime.now().isoformat(),
+            error=result.get("error")
+        )
+        
+        logger.info(f"Data processed: {result.get('decision', 'unknown')}")
+        return response
+        
+    except Exception as e:
+        logger.error(f"Error processing data: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error processing data: {str(e)}"
+        )
+
+# Service Management Endpoints
+@app.get("/api/v1/service/status", response_model=ServiceStatusResponse)
+async def get_service_status():
+    """Get current status of the data service"""
+    try:
+        stats = data_service.get_service_stats()
+        
+        response = ServiceStatusResponse(
+            service_status=stats["service_status"],
+            fetch_interval=stats["fetch_interval"],
+            last_fetch_time=stats.get("last_fetch_time"),
+            fetch_cycle_count=stats["fetch_cycle_count"],
+            vector_store_stats=stats["vector_store_stats"],
+            timestamp=datetime.now().isoformat()
+        )
+        
+        return response
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/v1/service/start")
+async def start_service(background_tasks: BackgroundTasks):
+    """Start the data service"""
+    try:
+        data_service.start_service()
+        return {
+            "message": "Data service started successfully",
+            "timestamp": datetime.now().isoformat()
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/v1/service/stop")
+async def stop_service():
+    """Stop the data service"""
+    try:
+        data_service.stop_service()
+        return {
+            "message": "Data service stopped successfully",
+            "timestamp": datetime.now().isoformat()
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/v1/service/manual-fetch")
+async def manual_fetch():
+    """Trigger manual data fetch"""
+    try:
+        result = data_service.manual_fetch()
+        return {
+            "message": "Manual fetch completed",
+            "stats": result,
+            "timestamp": datetime.now().isoformat()
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+# Conversation Management
+@app.delete("/api/v1/conversation/reset")
+async def reset_conversation():
+    """Reset Agent-1 conversation memory"""
+    try:
+        query_agent.reset_conversation()
+        return {
+            "message": "Conversation reset successfully",
+            "timestamp": datetime.now().isoformat()
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/v1/conversation/history")
+async def get_conversation_history():
+    """Get Agent-1 conversation history"""
+    try:
+        history = query_agent.get_conversation_history()
+        return {
+            "history": history,
+            "timestamp": datetime.now().isoformat()
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+# WebSocket endpoint for real-time updates (optional)
+from fastapi import WebSocket, WebSocketDisconnect
+
+class ConnectionManager:
+    def __init__(self):
+        self.active_connections: List[WebSocket] = []
+
+    async def connect(self, websocket: WebSocket):
+        await websocket.accept()
+        self.active_connections.append(websocket)
+
+    def disconnect(self, websocket: WebSocket):
+        self.active_connections.remove(websocket)
+
+    async def broadcast(self, message: str):
+        for connection in self.active_connections:
+            try:
+                await connection.send_text(message)
+            except:
+                self.disconnect(connection)
+
+manager = ConnectionManager()
+
+@app.websocket("/ws/updates")
+async def websocket_endpoint(websocket: WebSocket):
+    """WebSocket endpoint for real-time updates"""
+    await manager.connect(websocket)
+    try:
+        while True:
+            # Keep connection alive and send periodic updates
+            await asyncio.sleep(30)
+            await websocket.send_text(json.dumps({
+                "type": "heartbeat",
+                "timestamp": datetime.now().isoformat()
+            }))
+    except WebSocketDisconnect:
+        manager.disconnect(websocket)
+
+if __name__ == "__main__":
+    print("🚀 Starting Bangalore City AI Agent API Server...")
+    print("📊 API Documentation: http://localhost:8000/docs")
+    print("🏙️ Agent endpoints ready for frontend integration")
+    
+    uvicorn.run(
+        "api_server:app",
+        host="0.0.0.0",
+        port=8000,
+        reload=True,
+        log_level="info"
+    ) 
