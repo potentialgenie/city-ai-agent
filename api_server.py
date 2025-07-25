@@ -209,16 +209,16 @@ async def agent2_test_workflow():
             try:
                 # Prepare raw data for Agent-2
                 raw_data = {
-                    "id": article.get("url", f"news_{processed_count}"),
+                    "id": article.get("article_id", f"news_{processed_count}"),
                     "content": f"{article.get('title', '')} {article.get('description', '')}",
                     "username": article.get("source", {}).get("name", "unknown"),
-                    "timestamp": article.get("publishedAt", datetime.now().isoformat()),
-                    "source": "NEWS_API",
+                    "timestamp": article.get("published_at", datetime.now().isoformat()),
+                    "source": article.get("source", {}).get("type", "NEWS_API"),
                     "url": article.get("url", ""),
                     "title": article.get("title", ""),
                     "description": article.get("description", ""),
                     "engagement": {
-                        "relevance_score": 1.0  # News articles don't have likes/retweets
+                        "relevance_score": article.get("relevance_score", 1.0)
                     }
                 }
                 

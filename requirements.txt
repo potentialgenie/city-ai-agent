@@ -1,6 +1,7 @@
 langchain==0.1.0
 langchain-google-genai==0.0.8
 langchain-community==0.0.13
+langchainhub==0.1.14
 google-generativeai==0.3.2
 python-dotenv==1.0.0
 requests==2.31.0
@@ -14,4 +15,5 @@ uvicorn==0.24.0
 fastapi==0.104.1
 aiofiles==23.2.0
 python-multipart==0.0.6
-websockets==12.0 
+websockets==12.0
+beautifulsoup4==4.12.2 

@@ -41,6 +41,7 @@ def print_help():
     🤖 AGENT OPERATIONS:
     • query <question>          - Ask Agent-1 a question about Bangalore
     • process <data>           - Process data through Agent-2
+    • vector-search <text>     - Search & summarize docs by location (Agent-2)
     • weather [location]       - Get weather update
     • traffic [area]          - Get traffic conditions
     • places <type> [location] - Find nearby places
@@ -337,6 +338,30 @@ def interactive_mode():
                         print(f"❌ Error: {response.get('error', 'Unknown error')}")
                 else:
                     print("❗ Please specify place type. Example: places hospital Koramangala")
+            
+            elif command == 'vector-search':
+                if args:
+                    print(f"🔍 Searching and summarizing: {args}")
+                    result = data_processing_agent.vectorize_and_summarize_by_location(args)
+                    
+                    if result['status'] == 'success':
+                        print(f"📊 Found {result['total_similar_docs']} similar documents")
+                        print(f"📍 Locations: {', '.join(result['locations_found'])}")
+                        
+                        for location, summary in result['location_summaries'].items():
+                            print(f"\n🏢 {location} ({summary['document_count']} docs, avg similarity: {summary.get('avg_similarity', 0):.3f}):")
+                            if 'llm_summary' in summary:
+                                print(f"📝 Summary: {summary['llm_summary'][:300]}...")
+                            elif 'error' in summary:
+                                print(f"❌ Error: {summary['error']}")
+                    
+                    elif result['status'] == 'no_similar_docs':
+                        print(f"📭 {result['message']}")
+                    
+                    else:
+                        print(f"❌ Error: {result.get('error', 'Unknown error')}")
+                else:
+                    print("❗ Please provide search text. Example: vector-search traffic issues in Bangalore")
             
             elif command == 'start-service':
                 data_service.start_service()
