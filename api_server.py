@@ -198,18 +198,13 @@ async def agent2_test_workflow():
         total_fetched = len(news_data.get("articles", []))
         logger.info(f"Fetched {total_fetched} news articles from News API")
         
-        # Step 2: Process each news article with Agent-2
-        processed_count = 0
-        new_summaries = 0
-        duplicates_found = 0
-        fact_check_results = []
-        location_docs_updated = []
-        
+        # Step 2: Prepare all articles for batch processing
+        articles_to_process = []
         for article in news_data.get("articles", []):
             try:
                 # Prepare raw data for Agent-2
                 raw_data = {
-                    "id": article.get("article_id", f"news_{processed_count}"),
+                    "id": article.get("article_id", f"news_{len(articles_to_process)}"),
                     "content": f"{article.get('title', '')} {article.get('description', '')}",
                     "username": article.get("source", {}).get("name", "unknown"),
                     "timestamp": article.get("published_at", datetime.now().isoformat()),
@@ -221,35 +216,75 @@ async def agent2_test_workflow():
                         "relevance_score": article.get("relevance_score", 1.0)
                     }
                 }
-                
-                # Process with Agent-2
-                result = data_processing_agent.process_data(raw_data)
-                
-                if result["status"] == "success":
-                    processed_count += 1
-                    
-                    # Track results
-                    if result.get("decision") == "accept":
-                        new_summaries += 1
-                        if result.get("location_updated"):
-                            location = result.get("location", "Unknown")
-                            if location not in location_docs_updated:
-                                location_docs_updated.append(location)
-                    elif result.get("decision") == "duplicate":
-                        duplicates_found += 1
-                    
-                    # Store fact check result
-                    fact_check_results.append({
-                        "data_id": raw_data["id"],
-                        "decision": result.get("decision", "unknown"),
-                        "credibility_score": result.get("credibility_score", 0.0),
-                        "location": result.get("location", "Unknown"),
-                        "summary": result.get("summary", "")[:100] + "..." if result.get("summary") else None
-                    })
-                
+                articles_to_process.append(raw_data)
             except Exception as e:
-                logger.error(f"Error processing news article {article.get('url', 'unknown')}: {e}")
+                logger.error(f"Error preparing article {article.get('url', 'unknown')}: {e}")
                 continue
+        
+        # Step 3: Process all articles in batch using location-based grouping
+        logger.info(f"Starting batch processing for {len(articles_to_process)} articles")
+        
+        # Debug: Print first article
+        if articles_to_process:
+            logger.info(f"First article: {articles_to_process[0]}")
+        
+        batch_results = data_processing_agent.batch_process(articles_to_process)
+        logger.info(f"Batch processing completed. Results: {len(batch_results)} items")
+        
+        # Debug: Print first few results
+        for i, result in enumerate(batch_results[:3]):
+            logger.info(f"Result {i}: {result}")
+        
+        # If no results, try individual processing as fallback
+        if not batch_results:
+            logger.warning("No batch results, trying individual processing...")
+            batch_results = []
+            for article in articles_to_process[:2]:  # Process first 2 as fallback
+                try:
+                    result = data_processing_agent.process_data(article)
+                    batch_results.append(result)
+                    logger.info(f"Individual result: {result}")
+                except Exception as e:
+                    logger.error(f"Error in individual processing: {e}")
+        
+        # Step 4: Process batch results
+        processed_count = 0
+        new_summaries = 0
+        duplicates_found = 0
+        fact_check_results = []
+        location_docs_updated = []
+        
+        for result in batch_results:
+            logger.info(f"Processing result: {result.get('status')} - Decision: {result.get('decision')} - Score: {result.get('credibility_score')}")
+            
+            if result["status"] == "success":
+                processed_count += 1
+                
+                # Track results
+                if result.get("decision") == "accept":
+                    new_summaries += 1
+                    logger.info(f"✅ Accepted article: {result.get('location')} - {result.get('summary', '')[:50]}...")
+                    if result.get("location_updated"):
+                        location = result.get("location", "Unknown")
+                        if location not in location_docs_updated:
+                            location_docs_updated.append(location)
+                            logger.info(f"📄 Updated location document: {location}")
+                elif result.get("decision") == "duplicate":
+                    duplicates_found += 1
+                    logger.info(f"🔄 Duplicate found: {result.get('location')}")
+                else:
+                    logger.info(f"❌ Rejected: {result.get('location')} - Score: {result.get('credibility_score')}")
+                
+                # Store fact check result
+                fact_check_results.append({
+                    "data_id": result.get("original_data", {}).get("id", "unknown"),
+                    "decision": result.get("decision", "unknown"),
+                    "credibility_score": result.get("credibility_score", 0.0),
+                    "location": result.get("location", "Unknown"),
+                    "summary": result.get("summary", "")[:100] + "..." if result.get("summary") else None
+                })
+            else:
+                logger.error(f"❌ Failed result: {result.get('error', 'Unknown error')}")
         
         execution_time = time.time() - start_time
         
