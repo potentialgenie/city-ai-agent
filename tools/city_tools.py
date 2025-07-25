@@ -3,18 +3,18 @@ from langchain.tools import BaseTool
 from pydantic import BaseModel, Field
 import json
 
-from mock_apis.weather_api import MockWeatherAPI
-from mock_apis.maps_api import MockGoogleMapsAPI
-from mock_apis.x_api import MockXAPI
-from mock_apis.news_api import MockNewsAPI
+from real_apis.weather_api import RealWeatherAPI
+from real_apis.maps_api import RealGoogleMapsAPI
+from real_apis.news_api import RealNewsAPI
+from mock_apis.x_api import MockXAPI  # Keep X as mock for now
 from vector_db.vector_store import CityVectorStore
 from config import Config
 
-# Initialize API instances
-weather_api = MockWeatherAPI(Config.WEATHER_API_KEY)
-maps_api = MockGoogleMapsAPI(Config.GOOGLE_MAPS_API_KEY)
-x_api = MockXAPI("mock_x_api_key")
-news_api = MockNewsAPI(Config.NEWS_API_KEY)
+# Initialize API instances - NOW USING REAL APIs!
+weather_api = RealWeatherAPI()
+maps_api = RealGoogleMapsAPI()
+news_api = RealNewsAPI()
+x_api = MockXAPI("mock_x_api_key")  # Keep X as mock
 vector_store = CityVectorStore()
 
 # Tool Input Schemas - Single input for compatibility
@@ -43,7 +43,13 @@ class WeatherAlertsTool(BaseTool):
     def _run(self, input: str) -> str:
         try:
             location = input.strip() or "Bangalore"
-            alerts_data = weather_api.get_weather_alerts(location)
+            # Real weather API includes alerts in current weather data
+            weather_data = weather_api.get_current_weather(location)
+            alerts_data = {
+                "location": location,
+                "alerts": weather_data.get("alerts", []),
+                "timestamp": weather_data.get("timestamp")
+            }
             return json.dumps(alerts_data, indent=2)
         except Exception as e:
             return f"Error getting weather alerts: {str(e)}"
@@ -57,7 +63,7 @@ class LocationTool(BaseTool):
     def _run(self, input: str) -> str:
         try:
             location = input.strip() or "Bangalore"
-            location_data = maps_api.geocode(location)
+            location_data = maps_api.geocode_location(location)
             return json.dumps(location_data, indent=2)
         except Exception as e:
             return f"Error getting location info: {str(e)}"
@@ -70,7 +76,28 @@ class TrafficTool(BaseTool):
     def _run(self, input: str) -> str:
         try:
             location = input.strip() or "Bangalore"
-            traffic_data = maps_api.get_traffic_conditions(location)
+            # Use directions API to get traffic info from Bangalore center to the location
+            directions_data = maps_api.get_directions("Bangalore", location)
+            
+            # Extract traffic info from directions
+            if directions_data.get("api_status") == "success" and directions_data.get("routes"):
+                route = directions_data["routes"][0]
+                traffic_data = {
+                    "location": location,
+                    "traffic_condition": route.get("traffic_condition", "unknown"),
+                    "current_duration": route.get("duration_in_traffic", {}),
+                    "normal_duration": route.get("duration", {}),
+                    "route_summary": route.get("summary", ""),
+                    "timestamp": directions_data.get("timestamp")
+                }
+            else:
+                traffic_data = {
+                    "location": location,
+                    "traffic_condition": "unknown",
+                    "error": "Could not get traffic data",
+                    "timestamp": directions_data.get("timestamp")
+                }
+            
             return json.dumps(traffic_data, indent=2)
         except Exception as e:
             return f"Error getting traffic data: {str(e)}"
@@ -87,14 +114,8 @@ class NearbyPlacesTool(BaseTool):
             place_type = parts[0] if parts else "restaurant"
             location = parts[1] if len(parts) > 1 else "Bangalore"
             
-            # Get coordinates for the location first
-            location_info = maps_api.geocode(location)
-            coords = location_info['coordinates']
-            
-            # Find nearby places
-            places_data = maps_api.find_nearby_places(
-                coords['lat'], coords['lng'], place_type
-            )
+            # Find nearby places using real Google Places API
+            places_data = maps_api.get_nearby_places(location, place_type)
             return json.dumps(places_data, indent=2)
         except Exception as e:
             return f"Error finding nearby places: {str(e)}"
@@ -204,7 +225,20 @@ class FactCheckTool(BaseTool):
             if not claim:
                 return "Please provide a claim to fact-check."
             
-            fact_check_result = news_api.fact_check(claim, "Bangalore")
+            # Search news for related articles to fact-check against
+            news_data = news_api.search_news(claim, "Bangalore")
+            
+            # Create fact-check result from news search
+            fact_check_result = {
+                "claim": claim,
+                "location": "Bangalore",
+                "related_articles": len(news_data.get("articles", [])),
+                "articles": news_data.get("articles", [])[:5],  # Top 5 articles
+                "search_status": news_data.get("api_status", "unknown"),
+                "timestamp": news_data.get("timestamp"),
+                "note": "Use related articles to verify the claim. Real fact-checking requires manual analysis of these sources."
+            }
+            
             return json.dumps(fact_check_result, indent=2)
         except Exception as e:
             return f"Error fact-checking claim: {str(e)}"

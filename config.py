@@ -7,9 +7,17 @@ class Config:
     # API Keys
     # Note: Using Gemini 2.0 Flash via endpoint: https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent
     GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY", "your_api_key_here")
-    WEATHER_API_KEY = os.getenv("WEATHER_API_KEY", "mock_weather_key")
-    GOOGLE_MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY", "mock_maps_key")
-    NEWS_API_KEY = os.getenv("NEWS_API_KEY", "mock_news_key")
+    
+    # Real API Keys (get from respective services)
+    OPENWEATHER_API_KEY = os.getenv("OPENWEATHER_API_KEY", "your_openweather_api_key_here")  # openweathermap.org
+    GOOGLE_MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY", "your_google_maps_api_key_here")  # Google Cloud Console
+    NEWS_API_KEY = os.getenv("NEWS_API_KEY", "your_news_api_key_here")  # newsapi.org
+    X_API_KEY = os.getenv("X_API_KEY", "mock_x_key")  # Keep as mock for now
+    
+    # Real API Endpoints
+    OPENWEATHER_BASE_URL = "https://api.openweathermap.org/data/2.5"
+    GOOGLE_MAPS_BASE_URL = "https://maps.googleapis.com/maps/api"
+    NEWS_API_BASE_URL = "https://newsapi.org/v2"
     
     # Vector Database Configuration
     VECTOR_DB_PATH = os.getenv("VECTOR_DB_PATH", "./data/vector_db")
@@ -26,4 +34,7 @@ class Config:
         "south": 12.8348,
         "east": 77.7824,
         "west": 77.4602
-    } 
+    }
+    
+    # Backward compatibility aliases (for any old code)
+    WEATHER_API_KEY = OPENWEATHER_API_KEY  # Deprecated - use OPENWEATHER_API_KEY 

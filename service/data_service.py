@@ -7,10 +7,10 @@ from typing import Dict, Any, List
 import json
 import random
 
-from mock_apis.weather_api import MockWeatherAPI
-from mock_apis.maps_api import MockGoogleMapsAPI
-from mock_apis.x_api import MockXAPI
-from mock_apis.news_api import MockNewsAPI
+from real_apis.weather_api import RealWeatherAPI
+from real_apis.maps_api import RealGoogleMapsAPI
+from real_apis.news_api import RealNewsAPI
+from mock_apis.x_api import MockXAPI  # Keep X as mock
 from vector_db.vector_store import CityVectorStore
 from agents.agent2 import data_processing_agent
 from config import Config
@@ -39,11 +39,11 @@ class CityDataService:
     """
     
     def __init__(self):
-        # Initialize APIs
-        self.weather_api = MockWeatherAPI(Config.WEATHER_API_KEY)
-        self.maps_api = MockGoogleMapsAPI(Config.GOOGLE_MAPS_API_KEY)
-        self.x_api = MockXAPI("mock_x_api_key")
-        self.news_api = MockNewsAPI(Config.NEWS_API_KEY)
+        # Initialize APIs - NOW USING REAL APIs!
+        self.weather_api = RealWeatherAPI()
+        self.maps_api = RealGoogleMapsAPI()
+        self.x_api = MockXAPI("mock_x_api_key")  # Keep X as mock for now
+        self.news_api = RealNewsAPI()
         
         # Initialize vector store for duplicate detection
         self.vector_store = CityVectorStore()

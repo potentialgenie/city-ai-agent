@@ -3,64 +3,84 @@ from datetime import datetime, timedelta
 from typing import Dict, Any, List
 
 class MockXAPI:
+    """
+    SIMPLE Mock X API with basic Bangalore tweets
+    Agent-2 handles all intelligent analysis (location, sentiment, fact-checking)
+    """
+    
     def __init__(self, api_key: str):
         self.api_key = api_key
-        self.bangalore_hashtags = [
-            "#Bengaluru", "#Bangalore", "#Nammabengaluru", "#BangaloreTraffic", 
-            "#BangaloreWeather", "#TechCity", "#GardenCity", "#NammaMetro",
-            "#BangaloreEvents", "#KarnatakaRain"
+        
+        # Simple Bangalore-related tweets (real events and common issues)
+        self.sample_tweets = [
+            "Traffic is really bad near Silk Board junction today. Took me 2 hours to reach office.",
+            "Namma Metro Purple line is delayed by 15 minutes. Commuters are waiting at Cubbon Park station.",
+            "Heavy rain in Koramangala area. Roads are flooded and vehicles are moving slowly.",
+            "New cafe opened in Indiranagar! Amazing coffee and great ambiance. Must visit place.",
+            "Power cut in Whitefield since morning. When will BESCOM fix this issue?",
+            "Tech conference happening at Electronic City this weekend. Expecting 5000+ attendees.",
+            "Water supply problem in Jayanagar 4th block. Residents are facing difficulties.",
+            "Festival celebration at Lalbagh today. Beautiful flower show and cultural programs.",
+            "Potholes on Outer Ring Road causing problems for daily commuters. Needs immediate attention.",
+            "Metro construction work near Hebbal causing traffic diversions. Plan your routes accordingly.",
+            "Amazing weather today in Bangalore! Perfect for outdoor activities and sightseeing.",
+            "Street food festival happening at Brigade Road this weekend. Don't miss the local delicacies.",
+            "IT companies in Whitefield organizing job fair next week. Great opportunity for freshers.",
+            "Bangalore airport is really crowded today. Flight delays due to fog in Delhi.",
+            "Marathon event in Bangalore tomorrow morning. Several roads will be closed for traffic.",
+            "Local cricket match happening at Chinnaswamy stadium. Tickets are selling fast.",
+            "Dengue cases increasing in HSR Layout area. Please take necessary precautions.",
+            "New shopping mall opened in Marathahalli. Grand opening offers and entertainment shows.",
+            "Bus service disrupted on Mysore Road due to bandh. Commuters facing inconvenience.",
+            "Diwali celebration preparations in full swing across Bangalore. Markets are very busy."
         ]
         
-        self.sample_topics = [
-            "traffic", "weather", "events", "infrastructure", "civic_issues",
-            "metro", "airport", "tech_events", "cultural_events", "protests"
-        ]
-        
+        # Simple user profiles
         self.sample_users = [
-            {"username": "BangaloreTrafficPolice", "verified": True, "followers": 50000},
-            {"username": "BMTCOfficial", "verified": True, "followers": 75000},
-            {"username": "NammaMetroOfficial", "verified": True, "followers": 100000},
-            {"username": "BangaloreCitizen", "verified": False, "followers": 5000},
-            {"username": "TechBangalore", "verified": False, "followers": 25000}
+            {"username": "bangalore_citizen1", "followers": 245},
+            {"username": "techie_blr", "followers": 892},
+            {"username": "daily_commuter", "followers": 156},
+            {"username": "food_lover_bg", "followers": 734},
+            {"username": "blr_student", "followers": 89},
+            {"username": "local_resident", "followers": 342},
+            {"username": "office_goer", "followers": 567},
+            {"username": "bangalore_explorer", "followers": 1203}
         ]
     
     def search_tweets(self, query: str, count: int = 10, location: str = "Bangalore") -> Dict[str, Any]:
-        """Mock tweet search with Bangalore-related content"""
+        """
+        SIMPLE Mock tweet search - returns basic JSON structure
+        Agent-2 will handle location extraction, sentiment analysis, and fact-checking
+        """
         tweets = []
         
         for i in range(count):
+            # Pick random tweets from our simple dataset
+            tweet_text = random.choice(self.sample_tweets)
             user = random.choice(self.sample_users)
-            tweet_content = self._generate_mock_tweet_content(query)
             
+            # Create simple tweet structure
             tweets.append({
-                "id": f"mock_tweet_{random.randint(100000, 999999)}",
-                "text": tweet_content,
-                "user": {
-                    "username": user["username"],
-                    "verified": user["verified"],
-                    "followers_count": user["followers"]
-                },
-                "created_at": (datetime.now() - timedelta(hours=random.randint(0, 48))).isoformat(),
-                "retweet_count": random.randint(0, 100),
-                "like_count": random.randint(0, 500),
-                "reply_count": random.randint(0, 50),
-                "location": "Bengaluru, Karnataka",
-                "coordinates": {
-                    "lat": 12.9716 + random.uniform(-0.1, 0.1),
-                    "lng": 77.5946 + random.uniform(-0.1, 0.1)
-                },
-                "hashtags": random.sample(self.bangalore_hashtags, random.randint(1, 3)),
-                "sentiment": random.choice(["positive", "negative", "neutral"]),
-                "topic": random.choice(self.sample_topics)
+                "id": f"tweet_{random.randint(100000, 999999)}",
+                "text": tweet_text,
+                "username": user["username"],
+                "likes": random.randint(0, 100),
+                "retweets": random.randint(0, 50),
+                "replies": random.randint(0, 25),
+                "followers": user["followers"],
+                "created_at": (datetime.now() - timedelta(hours=random.randint(1, 48))).isoformat()
             })
         
         return {
             "query": query,
             "location": location,
             "tweets": tweets,
-            "total_count": count,
-            "timestamp": datetime.now().isoformat()
+            "total_results": count,
+            "timestamp": datetime.now().isoformat(),
+            "source": "Simple Mock Data"
         }
+    
+
     
     def get_trending_topics(self, location: str = "Bangalore") -> Dict[str, Any]:
         """Mock trending topics for Bangalore"""

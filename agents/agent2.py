@@ -1,13 +1,16 @@
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Tuple
 from langchain.agents import create_react_agent, AgentExecutor
 from langchain.memory import ConversationBufferMemory
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain.prompts import PromptTemplate
 from datetime import datetime
 import json
+import numpy as np
+from collections import defaultdict
 
 from tools.city_tools import AGENT_2_TOOLS
 from vector_db.vector_store import CityVectorStore
+from location_docs.document_manager import LocationDocumentManager
 from config import Config
 
 class DataProcessingAgent:
@@ -38,6 +41,20 @@ class DataProcessingAgent:
         
         # Initialize vector store for processed data
         self.vector_store = CityVectorStore()
+        
+        # Initialize location document manager
+        self.location_manager = LocationDocumentManager()
+        
+        # Bangalore locations for location extraction
+        self.bangalore_locations = [
+            "Koramangala", "Indiranagar", "Whitefield", "Electronic City",
+            "Jayanagar", "Banashankari", "HSR Layout", "Marathahalli",
+            "Hebbal", "Silk Board", "BTM Layout", "JP Nagar", "Rajajinagar",
+            "Malleswaram", "Frazer Town", "Ulsoor", "Cunningham Road",
+            "MG Road", "Brigade Road", "Commercial Street", "Chickpet",
+            "Majestic", "City Railway Station", "Kempegowda International Airport",
+            "Bangalore"
+        ]
         
         # System prompt for data processing
         self.system_prompt = """You are a data processing and fact-checking agent for Bangalore city information.
@@ -113,39 +130,134 @@ Thought: {agent_scratchpad}"""
     
     def process_data(self, raw_data: Dict[str, Any]) -> Dict[str, Any]:
         """
-        Main method to process incoming data
+        CORRECTED: Main method to process incoming data following the specified workflow
+        
+        Workflow:
+        0. STRUCTURE RAW DATA → Use LLM to extract structured information from unstructured text
+        1. Gets data → vectorize it  
+        2. Check for duplicates → find similarities in existing vector store
+        3. If duplicate found → skip/ignore the data
+        4. If NOT duplicate → proceed with fact-checking
+        5. Fact-check the data → verify authenticity
+        6. Convert to normal form → use Gemini to summarize in English
+        7. Attach metadata → add location and timestamp
+        8. Organize by location → maintain separate documents for each location
+        9. Update location documents → add new summary to the appropriate location doc
         
         Args:
-            raw_data: Raw data from the service (social media posts, reports, etc.)
+            raw_data: Raw unstructured data (could be text, social media post, news article, etc.)
         
         Returns:
-            Processed and verified data with metadata
+            Processing result with status and details
         """
         try:
-            # Extract key information from raw data
-            content = self._extract_content(raw_data)
-            location_info = self._extract_location(raw_data)
+            print(f"🔄 Processing data: {raw_data.get('id', 'unknown')}")
             
-            # Step 1: Fact-checking
-            fact_check_result = self._fact_check_data(content, location_info)
+            # Step 0: Structure the raw data using LLM
+            structured_data = self._structure_raw_data(raw_data)
+            if not structured_data:
+                return {
+                    "status": "failed_to_structure",
+                    "reason": "Could not extract structured data from raw input",
+                    "data_id": raw_data.get('id', 'unknown'),
+                    "agent": "Agent-2 (Data Processing)",
+                    "timestamp": datetime.now().isoformat()
+                }
             
-            # Step 2: Location segregation
-            location_analysis = self._analyze_location(raw_data, location_info)
+            print(f"📋 Structured data - Location: {structured_data.get('location', 'unknown')}, Category: {structured_data.get('category', 'unknown')}")
             
-            # Step 3: Content summarization and structuring
-            structured_data = self._structure_data(raw_data, fact_check_result, location_analysis)
+            # Step 1: Extract content and vectorize
+            content = structured_data.get('content', '')
+            print(f"📄 Extracted content: {content[:100]}...")
             
-            # Step 4: Final processing decision
-            processing_result = self._make_processing_decision(structured_data)
+            # Step 2: Check for duplicates using vector similarity
+            is_duplicate = self.vector_store._is_duplicate(content, threshold=Config.DUPLICATE_THRESHOLD)
             
-            return processing_result
+            if is_duplicate:
+                print(f"🔄 Duplicate detected - SKIPPING data processing")
+                return {
+                    "status": "skipped",
+                    "reason": "duplicate_detected",
+                    "data_id": raw_data.get('id', 'unknown'),
+                    "agent": "Agent-2 (Data Processing)",
+                    "timestamp": datetime.now().isoformat()
+                }
             
+            # Step 3: NOT duplicate - proceed with fact-checking
+            print(f"✅ New data detected - proceeding with fact-checking")
+            location = structured_data.get('location', 'Bangalore')
+            
+            fact_check_result = self._fact_check_data_simple(content, location)
+            
+            if not fact_check_result["is_credible"]:
+                print(f"❌ Fact-check failed - data not credible")
+                return {
+                    "status": "rejected",
+                    "reason": "fact_check_failed",
+                    "fact_check_result": fact_check_result,
+                    "data_id": raw_data.get('id', 'unknown'),
+                    "agent": "Agent-2 (Data Processing)",
+                    "timestamp": datetime.now().isoformat()
+                }
+            
+            # Step 4: Convert to normal form using Gemini (already done in structuring, but refine if needed)
+            english_summary = self._generate_english_summary(content, location, structured_data)
+            
+            # Step 5: Attach metadata (location + timestamp)
+            processed_entry = {
+                "id": raw_data.get('id', f"processed_{datetime.now().strftime('%Y%m%d_%H%M%S')}"),
+                "summary": english_summary,
+                "location": location,
+                "timestamp": datetime.now().isoformat(),
+                "original_data_id": raw_data.get('id', 'unknown'),
+                "category": structured_data.get('category', 'general'),
+                "source": structured_data.get('source', 'unknown'),
+                "credibility_score": fact_check_result["credibility_score"],
+                "fact_checked": True,
+                "metadata": {
+                    "original_content": content,
+                    "structured_data": structured_data,
+                    "fact_check_details": fact_check_result
+                }
+            }
+            
+            # Step 6: Add to vector store (for future duplicate detection)
+            vector_added = self.vector_store.add_data(processed_entry)
+            
+            # Step 7: Update location document
+            location_updated = self.location_manager.add_summary_to_location(location, processed_entry)
+            
+            if vector_added and location_updated:
+                print(f"✅ Successfully processed and stored data for {location}")
+                return {
+                    "status": "processed_and_stored",
+                    "location": location,
+                    "summary": english_summary,
+                    "credibility_score": fact_check_result["credibility_score"],
+                    "data_id": processed_entry["id"],
+                    "agent": "Agent-2 (Data Processing)",
+                    "timestamp": datetime.now().isoformat()
+                }
+            else:
+                print(f"⚠️ Partial processing - some storage operations failed")
+                return {
+                    "status": "partially_processed",
+                    "location": location,
+                    "summary": english_summary,
+                    "vector_stored": vector_added,
+                    "location_updated": location_updated,
+                    "agent": "Agent-2 (Data Processing)",
+                    "timestamp": datetime.now().isoformat()
+                }
+                
         except Exception as e:
+            print(f"❌ Error processing data: {str(e)}")
             return {
                 "status": "error",
                 "error": str(e),
                 "raw_data": raw_data,
-                "agent": "Agent-2 (Data Processing)"
+                "agent": "Agent-2 (Data Processing)",
+                "timestamp": datetime.now().isoformat()
             }
     
     def _extract_content(self, raw_data: Dict[str, Any]) -> str:
@@ -168,9 +280,323 @@ Thought: {agent_scratchpad}"""
                 if field == 'coordinates' and isinstance(raw_data[field], dict):
                     # Convert coordinates to location name if possible
                     return f"lat:{raw_data[field].get('lat', '')},lng:{raw_data[field].get('lng', '')}"
-                return str(raw_data[field])
+                
+                location_str = str(raw_data[field])
+                
+                # Check if it matches any known Bangalore location
+                for known_location in self.bangalore_locations:
+                    if known_location.lower() in location_str.lower():
+                        return known_location
+                
+                return location_str
+        
+        # Check content for location mentions
+        content = self._extract_content(raw_data)
+        for location in self.bangalore_locations:
+            if location.lower() in content.lower():
+                return location
         
         return "Bangalore"  # Default location
+    
+    def _structure_raw_data(self, raw_data: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        NEW: Use LLM to extract structured information from raw unstructured data
+        
+        Args:
+            raw_data: Raw unstructured data (could be just text, social media post, etc.)
+        
+        Returns:
+            Structured data dictionary with extracted fields
+        """
+        try:
+            # Handle different input formats
+            if isinstance(raw_data, str):
+                # Pure text input
+                raw_text = raw_data
+                data_id = f"text_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+                source = "text_input"
+            elif isinstance(raw_data, dict):
+                # Check for common text fields
+                text_fields = ['text', 'content', 'message', 'description', 'body', 'post']
+                raw_text = ""
+                
+                for field in text_fields:
+                    if field in raw_data and raw_data[field]:
+                        raw_text = str(raw_data[field])
+                        break
+                
+                # If no text field found, convert entire dict to string
+                if not raw_text:
+                    raw_text = str(raw_data)
+                
+                data_id = raw_data.get('id', f"data_{datetime.now().strftime('%Y%m%d_%H%M%S')}")
+                source = raw_data.get('source', 'unknown')
+            else:
+                raw_text = str(raw_data)
+                data_id = f"unknown_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+                source = "unknown"
+            
+            print(f"🧠 Using LLM to structure raw data: {raw_text[:80]}...")
+            
+            # Create LLM prompt for data structuring
+            structuring_prompt = f"""
+You are a data extraction assistant for Bangalore city information. Extract structured information from the following raw data:
+
+RAW DATA: "{raw_text}"
+
+Please extract and provide the following information in a structured format:
+
+1. **CONTENT**: Clean, readable version of the main content/message
+2. **LOCATION**: Specific Bangalore location mentioned (if any). Use these known locations:
+   {', '.join(self.bangalore_locations)}
+   If no specific location found, use "Bangalore"
+3. **CATEGORY**: Type of information (traffic, weather, events, news, civic_issues, emergency, general, etc.)
+4. **SOURCE**: Where this data likely came from (social_media, news, citizen_report, official, etc.)
+5. **URGENCY**: Level of urgency (low, medium, high, critical)
+6. **KEYWORDS**: Important keywords related to the content (comma separated)
+
+Format your response EXACTLY like this:
+CONTENT: [cleaned content here]
+LOCATION: [specific location]
+CATEGORY: [category]
+SOURCE: [source type]
+URGENCY: [urgency level]
+KEYWORDS: [keyword1, keyword2, keyword3]
+
+Be precise and factual. If something is unclear, make a reasonable inference based on the content.
+"""
+            
+            # Use Gemini to structure the data
+            result = self.agent.invoke({"input": structuring_prompt})
+            response_text = result.get("output", str(result))
+            
+            # Parse the LLM response
+            structured_data = self._parse_llm_structured_response(response_text)
+            
+            # Add metadata
+            structured_data.update({
+                "id": data_id,
+                "original_source": source,
+                "timestamp": datetime.now().isoformat(),
+                "processing_step": "structured_by_llm"
+            })
+            
+            # Validate location against known locations
+            location = structured_data.get('location', 'Bangalore')
+            if location not in self.bangalore_locations:
+                # Try to find a match
+                for known_location in self.bangalore_locations:
+                    if known_location.lower() in location.lower():
+                        structured_data['location'] = known_location
+                        break
+                else:
+                    structured_data['location'] = 'Bangalore'  # Default
+            
+            print(f"✅ Structured data extracted - Location: {structured_data['location']}, Category: {structured_data['category']}")
+            return structured_data
+            
+        except Exception as e:
+            print(f"❌ Error structuring raw data: {str(e)}")
+            # Fallback: create minimal structured data
+            fallback_content = str(raw_data) if not isinstance(raw_data, str) else raw_data
+            return {
+                "id": f"fallback_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
+                "content": fallback_content[:500],
+                "location": "Bangalore",
+                "category": "general",
+                "source": "unknown",
+                "urgency": "low",
+                "keywords": [],
+                "timestamp": datetime.now().isoformat(),
+                "processing_step": "fallback_structured"
+            }
+    
+    def _parse_llm_structured_response(self, response_text: str) -> Dict[str, Any]:
+        """
+        Parse the LLM response to extract structured fields
+        
+        Args:
+            response_text: LLM response with structured format
+        
+        Returns:
+            Dictionary with extracted fields
+        """
+        structured = {
+            "content": "",
+            "location": "Bangalore",
+            "category": "general", 
+            "source": "unknown",
+            "urgency": "low",
+            "keywords": []
+        }
+        
+        try:
+            lines = response_text.strip().split('\n')
+            
+            for line in lines:
+                line = line.strip()
+                if ':' in line:
+                    key, value = line.split(':', 1)
+                    key = key.strip().upper()
+                    value = value.strip()
+                    
+                    if key == 'CONTENT':
+                        structured['content'] = value
+                    elif key == 'LOCATION':
+                        structured['location'] = value
+                    elif key == 'CATEGORY':
+                        structured['category'] = value.lower()
+                    elif key == 'SOURCE':
+                        structured['source'] = value.lower()
+                    elif key == 'URGENCY':
+                        structured['urgency'] = value.lower()
+                    elif key == 'KEYWORDS':
+                        # Split keywords and clean them
+                        keywords = [kw.strip() for kw in value.split(',') if kw.strip()]
+                        structured['keywords'] = keywords[:10]  # Limit to 10 keywords
+            
+            # Ensure content is not empty
+            if not structured['content']:
+                structured['content'] = response_text[:200]  # Use first part of response
+                
+        except Exception as e:
+            print(f"⚠️ Error parsing LLM response: {e}")
+            # Use raw response as content
+            structured['content'] = response_text[:200] if response_text else "No content extracted"
+        
+        return structured
+    
+    def _fact_check_data_simple(self, content: str, location: str) -> Dict[str, Any]:
+        """
+        Simplified fact-checking to determine if data is credible
+        
+        Args:
+            content: Text content to fact-check
+            location: Location context
+        
+        Returns:
+            Dictionary with credibility assessment
+        """
+        try:
+            fact_check_prompt = f"""
+Please evaluate the credibility of this information about {location}:
+
+Content: "{content}"
+
+Please provide a credibility assessment based on:
+1. Does this seem like factual information or misinformation?
+2. Is the content reasonable and plausible for {location} in Bangalore?
+3. Are there any obvious signs of fake news or misleading information?
+
+Respond with:
+- A credibility score from 0.0 to 1.0 (where 1.0 is highly credible)
+- A brief explanation of your assessment
+- Whether this information should be accepted (true/false)
+
+Format your response as: CREDIBLE: true/false | SCORE: 0.X | REASON: your explanation
+"""
+            
+            # Use Gemini for fact-checking
+            result = self.agent.invoke({"input": fact_check_prompt})
+            response_text = result.get("output", str(result))
+            
+            # Parse the response
+            is_credible = "CREDIBLE: true" in response_text.upper()
+            
+            # Extract score
+            credibility_score = 0.5  # Default
+            if "SCORE:" in response_text.upper():
+                try:
+                    score_part = response_text.upper().split("SCORE:")[1].split("|")[0].strip()
+                    credibility_score = float(score_part)
+                except:
+                    pass
+            
+            # Extract reason
+            reason = "No specific reason provided"
+            if "REASON:" in response_text.upper():
+                try:
+                    reason = response_text.upper().split("REASON:")[1].strip()
+                except:
+                    pass
+            
+            return {
+                "is_credible": is_credible,
+                "credibility_score": credibility_score,
+                "reason": reason,
+                "full_response": response_text,
+                "timestamp": datetime.now().isoformat()
+            }
+            
+        except Exception as e:
+            print(f"Error in fact-checking: {e}")
+            # Default to accepting data with low credibility if fact-check fails
+            return {
+                "is_credible": True,
+                "credibility_score": 0.3,
+                "reason": f"Fact-check failed: {str(e)}",
+                "timestamp": datetime.now().isoformat()
+            }
+    
+    def _generate_english_summary(self, content: str, location: str, raw_data: Dict[str, Any]) -> str:
+        """
+        Use Gemini to generate an English summary of the content
+        
+        Args:
+            content: Original content
+            location: Location context
+            raw_data: Original raw data for additional context
+        
+        Returns:
+            English summary string
+        """
+        try:
+            # Create context information
+            category = raw_data.get('category', 'general')
+            source = raw_data.get('source', 'unknown')
+            timestamp = raw_data.get('timestamp', 'unknown time')
+            
+            summary_prompt = f"""
+Please create a clear, concise English summary of this information:
+
+Original Content: "{content}"
+Location: {location}
+Category: {category}
+Source: {source}
+Timestamp: {timestamp}
+
+Requirements:
+1. Summarize in 2-3 sentences maximum
+2. Use clear, simple English
+3. Include the location context
+4. Focus on the key facts and main points
+5. Remove any unclear or confusing language
+6. Make it informative and easy to understand
+
+Please provide only the summary, no additional text.
+"""
+            
+            # Use Gemini to generate summary
+            result = self.agent.invoke({"input": summary_prompt})
+            summary = result.get("output", str(result))
+            
+            # Clean up the summary
+            summary = summary.strip()
+            
+            # If summary is too long, truncate it
+            if len(summary) > 500:
+                summary = summary[:500] + "..."
+            
+            # If summary generation failed, create a basic summary
+            if not summary or len(summary) < 10:
+                summary = f"Information about {category} in {location} from {source}. Content: {content[:200]}..."
+            
+            return summary
+            
+        except Exception as e:
+            print(f"Error generating summary: {e}")
+            # Fallback summary
+            return f"Summary of {raw_data.get('category', 'information')} in {location}: {content[:200]}..."
     
     def _fact_check_data(self, content: str, location: str) -> Dict[str, Any]:
         """Perform comprehensive fact-checking"""
@@ -393,6 +819,67 @@ Thought: {agent_scratchpad}"""
         
         return results
     
+    def test_agent2_workflow(self, test_data: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        TESTING METHOD: Demonstrates the corrected Agent-2 workflow
+        This shows how Agent-2 processes data according to the user's specifications
+        
+        Args:
+            test_data: Sample raw data to process
+        
+        Returns:
+            Result showing the complete workflow execution
+        """
+        print("🧪 Testing Agent-2 Corrected Workflow")
+        print("=" * 50)
+        
+        # Execute the corrected workflow
+        result = self.process_data(test_data)
+        
+        # Show workflow steps and results
+        print(f"✅ Workflow completed with status: {result['status']}")
+        
+        if result['status'] == 'processed_and_stored':
+            print(f"📍 Location: {result['location']}")
+            print(f"📝 Summary: {result['summary'][:100]}...")
+            print(f"🎯 Credibility Score: {result['credibility_score']}")
+            
+            # Show location document stats
+            location_doc = self.location_manager.get_location_document(result['location'])
+            print(f"📊 Total summaries for {result['location']}: {location_doc['summary_count']}")
+            
+        elif result['status'] == 'skipped':
+            print(f"⏭️ Skipped due to: {result['reason']}")
+            
+        elif result['status'] == 'rejected':
+            print(f"❌ Rejected due to: {result['reason']}")
+            
+        print("=" * 50)
+        return result
+    
+    def get_location_summaries_demo(self, location: str, count: int = 5) -> Dict[str, Any]:
+        """
+        DEMO METHOD: Show recent summaries for a location to demonstrate location documents
+        
+        Args:
+            location: Location name
+            count: Number of recent summaries to retrieve
+        
+        Returns:
+            Dictionary with location summaries and metadata
+        """
+        recent_summaries = self.location_manager.get_recent_summaries(location, count)
+        location_doc = self.location_manager.get_location_document(location)
+        
+        return {
+            "location": location,
+            "total_summaries": location_doc['summary_count'],
+            "recent_summaries": recent_summaries,
+            "last_updated": location_doc['last_updated'],
+            "categories": location_doc['metadata']['categories'],
+            "sources": location_doc['metadata']['sources']
+        }
+
     def get_processing_stats(self) -> Dict[str, Any]:
         """Get statistics about data processing"""
         vector_stats = self.vector_store.get_stats()

@@ -64,6 +64,38 @@ class DataProcessingResponse(BaseModel):
     timestamp: str
     error: Optional[str] = None
 
+class Agent2TestRequest(BaseModel):
+    location: Optional[str] = "Bangalore"
+    count: Optional[int] = 5
+    
+class Agent2TestResponse(BaseModel):
+    status: str
+    total_fetched: int
+    processed_count: int
+    new_summaries: int
+    duplicates_found: int
+    fact_check_results: List[Dict[str, Any]]
+    location_docs_updated: List[str]
+    agent: str
+    timestamp: str
+    execution_time_seconds: float
+    error: Optional[str] = None
+
+class VectorSearchRequest(BaseModel):
+    input_text: str
+    top_k: Optional[int] = 10
+    similarity_threshold: Optional[float] = 0.5
+
+class VectorSearchResponse(BaseModel):
+    status: str
+    input_query: str
+    total_similar_docs: Optional[int] = 0
+    locations_found: Optional[List[str]] = []
+    location_summaries: Optional[Dict[str, Any]] = {}
+    agent: str
+    timestamp: str
+    error: Optional[str] = None
+
 class ServiceStatusResponse(BaseModel):
     service_status: str
     fetch_interval: int
@@ -82,6 +114,7 @@ async def root():
         "endpoints": {
             "query": "/api/v1/query",
             "process_data": "/api/v1/process-data",
+            "vector_search": "/api/v1/vector-search",
             "service_status": "/api/v1/service/status",
             "weather": "/api/v1/weather/{location}",
             "traffic": "/api/v1/traffic/{area}",
@@ -115,41 +148,147 @@ async def query_agent_endpoint(request: QueryRequest):
         return response
         
     except Exception as e:
-        logger.error(f"Error processing query: {str(e)}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Error processing query: {str(e)}"
+        logger.error(f"Error processing query: {e}")
+        error_response = QueryResponse(
+            status="error",
+            response=f"An error occurred: {str(e)}",
+            query=request.question,
+            agent="Agent-1 (Enhanced Hybrid Agent)",
+            timestamp=datetime.now().isoformat(),
+            error=str(e)
         )
+        return error_response
 
-# Quick endpoints for common queries
-@app.get("/api/v1/weather/{location}")
-async def get_weather(location: str):
-    """Get weather information for a specific location"""
+# Agent-2 Master Endpoint for End-to-End Testing
+@app.get("/api/v1/agent2/test-workflow", response_model=Agent2TestResponse)
+async def agent2_test_workflow():
+    """
+    Master endpoint to test Agent-2 end-to-end workflow:
+    1. Fetch data from News API
+    2. Process with Agent-2: structure → duplicate check → fact check → summarize
+    3. Update location documents
+    """
+    import time
+    start_time = time.time()
+    
     try:
-        result = query_agent.get_weather_update(location)
-        return result
+        logger.info("Starting Agent-2 test workflow - fetching Bangalore news")
+        
+        # Step 1: Fetch data from Multi-Source News API
+        from real_apis.multi_news_api import MultiNewsAPI
+        import random
+        
+        multi_news_api = MultiNewsAPI()
+        
+        # Random location selection to avoid starvation
+        bangalore_areas = [
+            "Koramangala", "Indiranagar", "Whitefield", "Electronic City",
+            "Jayanagar", "Banashankari", "HSR Layout", "Marathahalli",
+            "Hebbal", "Silk Board", "BTM Layout", "JP Nagar", "Rajajinagar",
+            "Malleswaram", "MG Road", "Brigade Road", "Commercial Street",
+            "Lalbagh", "Cubbon Park", "Chinnaswamy Stadium", "Kempegowda Airport"
+        ]
+        
+        # Pick 2 random areas for each request to ensure diversity
+        selected_areas = random.sample(bangalore_areas, 2)
+        
+        logger.info(f"Fetching multi-source news for areas: {selected_areas[0]}, {selected_areas[1]}")
+        news_data = multi_news_api.fetch_multi_source_news(selected_areas, max_articles=15)
+        
+        total_fetched = len(news_data.get("articles", []))
+        logger.info(f"Fetched {total_fetched} news articles from News API")
+        
+        # Step 2: Process each news article with Agent-2
+        processed_count = 0
+        new_summaries = 0
+        duplicates_found = 0
+        fact_check_results = []
+        location_docs_updated = []
+        
+        for article in news_data.get("articles", []):
+            try:
+                # Prepare raw data for Agent-2
+                raw_data = {
+                    "id": article.get("url", f"news_{processed_count}"),
+                    "content": f"{article.get('title', '')} {article.get('description', '')}",
+                    "username": article.get("source", {}).get("name", "unknown"),
+                    "timestamp": article.get("publishedAt", datetime.now().isoformat()),
+                    "source": "NEWS_API",
+                    "url": article.get("url", ""),
+                    "title": article.get("title", ""),
+                    "description": article.get("description", ""),
+                    "engagement": {
+                        "relevance_score": 1.0  # News articles don't have likes/retweets
+                    }
+                }
+                
+                # Process with Agent-2
+                result = data_processing_agent.process_data(raw_data)
+                
+                if result["status"] == "success":
+                    processed_count += 1
+                    
+                    # Track results
+                    if result.get("decision") == "accept":
+                        new_summaries += 1
+                        if result.get("location_updated"):
+                            location = result.get("location", "Unknown")
+                            if location not in location_docs_updated:
+                                location_docs_updated.append(location)
+                    elif result.get("decision") == "duplicate":
+                        duplicates_found += 1
+                    
+                    # Store fact check result
+                    fact_check_results.append({
+                        "data_id": raw_data["id"],
+                        "decision": result.get("decision", "unknown"),
+                        "credibility_score": result.get("credibility_score", 0.0),
+                        "location": result.get("location", "Unknown"),
+                        "summary": result.get("summary", "")[:100] + "..." if result.get("summary") else None
+                    })
+                
+            except Exception as e:
+                logger.error(f"Error processing news article {article.get('url', 'unknown')}: {e}")
+                continue
+        
+        execution_time = time.time() - start_time
+        
+        response = Agent2TestResponse(
+            status="success",
+            total_fetched=total_fetched,
+            processed_count=processed_count,
+            new_summaries=new_summaries,
+            duplicates_found=duplicates_found,
+            fact_check_results=fact_check_results,
+            location_docs_updated=location_docs_updated,
+            agent="Agent-2 (Data Processing Agent)",
+            timestamp=datetime.now().isoformat(),
+            execution_time_seconds=round(execution_time, 2)
+        )
+        
+        logger.info(f"Agent-2 workflow completed: {processed_count}/{total_fetched} processed, {new_summaries} new summaries")
+        return response
+        
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        execution_time = time.time() - start_time
+        logger.error(f"Error in Agent-2 workflow: {e}")
+        
+        error_response = Agent2TestResponse(
+            status="error",
+            total_fetched=0,
+            processed_count=0,
+            new_summaries=0,
+            duplicates_found=0,
+            fact_check_results=[],
+            location_docs_updated=[],
+            agent="Agent-2 (Data Processing Agent)",
+            timestamp=datetime.now().isoformat(),
+            execution_time_seconds=round(execution_time, 2),
+            error=str(e)
+        )
+        return error_response
 
-@app.get("/api/v1/traffic/{area}")
-async def get_traffic(area: str):
-    """Get traffic conditions for a specific area"""
-    try:
-        result = query_agent.get_traffic_update(area)
-        return result
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-@app.get("/api/v1/places/{place_type}/{location}")
-async def find_places(place_type: str, location: str):
-    """Find places of a specific type near a location"""
-    try:
-        result = query_agent.find_places(place_type, location)
-        return result
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-# Agent-2 Data Processing Endpoint
+# Agent-2 Process Single Data Endpoint
 @app.post("/api/v1/process-data", response_model=DataProcessingResponse)
 async def process_data_endpoint(request: DataProcessingRequest):
     """
@@ -178,6 +317,43 @@ async def process_data_endpoint(request: DataProcessingRequest):
         raise HTTPException(
             status_code=500,
             detail=f"Error processing data: {str(e)}"
+        )
+
+# Agent-2 Vector Search and Summarization Endpoint
+@app.post("/api/v1/vector-search", response_model=VectorSearchResponse)
+async def vector_search_endpoint(request: VectorSearchRequest):
+    """
+    Vectorize input, find similar documents, separate by location, and summarize using LLM
+    """
+    try:
+        logger.info(f"Vector search for: {request.input_text[:50]}...")
+        
+        # Process through Agent-2's new vector search functionality
+        result = data_processing_agent.vectorize_and_summarize_by_location(
+            input_text=request.input_text,
+            top_k=request.top_k,
+            similarity_threshold=request.similarity_threshold
+        )
+        
+        response = VectorSearchResponse(
+            status=result["status"],
+            input_query=result["input_query"],
+            total_similar_docs=result.get("total_similar_docs", 0),
+            locations_found=result.get("locations_found", []),
+            location_summaries=result.get("location_summaries", {}),
+            agent=result["agent"],
+            timestamp=datetime.now().isoformat(),
+            error=result.get("error")
+        )
+        
+        logger.info(f"Vector search completed: {len(result.get('locations_found', []))} locations found")
+        return response
+        
+    except Exception as e:
+        logger.error(f"Error in vector search: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error in vector search: {str(e)}"
         )
 
 # Service Management Endpoints
