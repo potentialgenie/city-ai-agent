@@ -21,7 +21,7 @@ class QueryRouter:
     def __init__(self):
         """Initialize the router with Gemini LLM"""
         self.llm = ChatGoogleGenerativeAI(
-            model="gemini-2.0-flash-exp",
+            model="gemini-2.0-flash-lite",
             google_api_key=Config.GOOGLE_API_KEY,
             temperature=0.1,  # Low temperature for consistent analysis
             max_tokens=500
@@ -87,7 +87,7 @@ Analyze and respond with EXACT JSON format:
 
 {{
     "query_type": "conversational|data_needed",
-    "location": "extracted_location_or_null",
+    "location": "list of locations in the query ",
     "corrected_query": "spell_corrected_version",
     "needs_tools": "likely|unlikely",
     "query_intent": "weather|traffic|restaurants|events|general|greeting",
@@ -138,6 +138,7 @@ Now analyze the user query and respond with JSON only:
         try:
             # Try to extract JSON from response
             import re
+            print(response_text)
             json_match = re.search(r'\{.*\}', response_text, re.DOTALL)
             
             if json_match:

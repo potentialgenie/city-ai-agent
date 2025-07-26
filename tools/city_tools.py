@@ -1,23 +1,23 @@
-from typing import Dict, Any, List
-from langchain.tools import BaseTool
-from pydantic import BaseModel, Field
 import json
+from typing import Dict, Any, List
+from datetime import datetime
+from pydantic import BaseModel, Field
+from langchain.tools import BaseTool
 
 from real_apis.weather_api import RealWeatherAPI
 from real_apis.maps_api import RealGoogleMapsAPI
-from real_apis.news_api import RealNewsAPI
-from mock_apis.x_api import MockXAPI  # Keep X as mock for now
+from mock_apis.x_api import MockXAPI
 from vector_db.vector_store import CityVectorStore
+from real_apis.news_api import RealNewsAPI
 from config import Config
 
-# Initialize API instances - NOW USING REAL APIs!
+# Initialize APIs
 weather_api = RealWeatherAPI()
 maps_api = RealGoogleMapsAPI()
-news_api = RealNewsAPI()
-x_api = MockXAPI("mock_x_api_key")  # Keep X as mock
+x_api = MockXAPI("mock_x_api_key")
 vector_store = CityVectorStore()
+news_api = RealNewsAPI()
 
-# Tool Input Schemas - Single input for compatibility
 class SingleInput(BaseModel):
     input: str = Field(description="Input parameter for the tool")
 
@@ -70,20 +70,30 @@ class LocationTool(BaseTool):
 
 class TrafficTool(BaseTool):
     name = "get_traffic_conditions"
-    description = "Get real-time traffic conditions for Bangalore areas. Input should be the area/location name."
+    description = "Get real-time traffic conditions between locations in Bangalore. Input should be 'origin to destination' format (e.g., 'Koramangala to Whitefield'). For single location queries, use 'Bangalore to location' format."
     args_schema = SingleInput
     
     def _run(self, input: str) -> str:
         try:
-            location = input.strip() or "Bangalore"
-            # Use directions API to get traffic info from Bangalore center to the location
-            directions_data = maps_api.get_directions("Bangalore", location)
+            # Parse input in format "origin to destination"
+            if ' to ' in input:
+                origin, destination = input.strip().split(' to ', 1)
+                origin = origin.strip()
+                destination = destination.strip()
+            else:
+                # Fallback: treat as single location from Bangalore
+                origin = "Bangalore"
+                destination = input.strip()
+            
+            # Use directions API to get traffic info from origin to destination
+            directions_data = maps_api.get_directions(origin, destination)
             
             # Extract traffic info from directions
             if directions_data.get("api_status") == "success" and directions_data.get("routes"):
                 route = directions_data["routes"][0]
                 traffic_data = {
-                    "location": location,
+                    "origin": origin,
+                    "destination": destination,
                     "traffic_condition": route.get("traffic_condition", "unknown"),
                     "current_duration": route.get("duration_in_traffic", {}),
                     "normal_duration": route.get("duration", {}),
@@ -92,7 +102,8 @@ class TrafficTool(BaseTool):
                 }
             else:
                 traffic_data = {
-                    "location": location,
+                    "origin": origin,
+                    "destination": destination,
                     "traffic_condition": "unknown",
                     "error": "Could not get traffic data",
                     "timestamp": directions_data.get("timestamp")

@@ -38,7 +38,7 @@ class EnhancedCityQueryAgent:
         
         # Initialize conversation LLM (for simple chats)
         self.conversation_llm = ChatGoogleGenerativeAI(
-            model="gemini-2.0-flash-exp",
+            model="gemini-2.0-flash-lite",
             google_api_key=Config.GOOGLE_API_KEY,
             temperature=0.7,  # More creative for conversation
             max_tokens=500
@@ -46,7 +46,7 @@ class EnhancedCityQueryAgent:
         
         # Initialize ReAct agent LLM (for data queries)
         self.react_llm = ChatGoogleGenerativeAI(
-            model="gemini-2.0-flash-exp",
+            model="gemini-2.0-flash-lite",
             google_api_key=Config.GOOGLE_API_KEY,
             temperature=0.3,  # More focused for data queries
             max_tokens=1000
@@ -77,6 +77,15 @@ CONTEXT USAGE STRATEGY:
    - Context is insufficient or outdated
    - You need real-time data (current weather, live traffic)
    - User specifically asks for latest information
+
+TRAFFIC TOOL USAGE:
+- For traffic queries, extract origin and destination from user input
+- Use format: "origin to destination" (e.g., "Koramangala to Whitefield")
+- For single location queries, use "Bangalore to location" format
+- Examples:
+  * User: "traffic from Koramangala to Whitefield" → Input: "Koramangala to Whitefield"
+  * User: "traffic in JP Nagar" → Input: "Bangalore to JP Nagar"
+  * User: "how's traffic between Indiranagar and HSR Layout" → Input: "Indiranagar to HSR Layout"
 
 AVAILABLE CONTEXT:
 {context_summary}
@@ -181,7 +190,9 @@ Respond naturally and helpfully. Keep it conversational and brief."""
                 print(f"🔍 No local context found, will use tools")
             
             # Step 3: Create enhanced ReAct agent with context
+            print(context_text)
             self._create_enhanced_react_agent(context_text)
+
             
             # Step 4: Process query with enriched agent
             corrected_query = analysis.get('corrected_query', user_input)

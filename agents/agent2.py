@@ -27,7 +27,7 @@ class DataProcessingAgent:
     def __init__(self):
         # Initialize Gemini 2.0 Flash LLM
         self.llm = ChatGoogleGenerativeAI(
-            model="gemini-2.0-flash-exp",
+            model="gemini-2.0-flash-lite",
             google_api_key=Config.GOOGLE_API_KEY,
             temperature=0.1,  # Lower temperature for more factual processing
             max_tokens=1500
