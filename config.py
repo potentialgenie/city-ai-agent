@@ -37,4 +37,10 @@ class Config:
     }
     
     # Backward compatibility aliases (for any old code)
-    WEATHER_API_KEY = OPENWEATHER_API_KEY  # Deprecated - use OPENWEATHER_API_KEY 
+    WEATHER_API_KEY = OPENWEATHER_API_KEY  # Deprecated - use OPENWEATHER_API_KEY
+    
+    # GCP Storage Configuration (optional)
+    USE_GCP_STORAGE = os.getenv("USE_GCP_STORAGE", "False").lower() == "true"
+    GCP_BUCKET_NAME = os.getenv("GCP_BUCKET_NAME", "bangalore-city-ai-data")
+    GCP_CREDENTIALS_PATH = os.getenv("GCP_CREDENTIALS_PATH", "")
+    GCP_PROJECT_ID = os.getenv("GCP_PROJECT_ID", "bangalore-city-ai") 

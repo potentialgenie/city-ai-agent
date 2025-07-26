@@ -25,13 +25,23 @@ class DataProcessingAgent:
     """
     
     def __init__(self):
-        # Initialize Gemini 2.0 Flash LLM
-        self.llm = ChatGoogleGenerativeAI(
-            model="gemini-2.0-flash-lite",
-            google_api_key=Config.GOOGLE_API_KEY,
-            temperature=0.1,  # Lower temperature for more factual processing
-            max_tokens=1500
-        )
+        # Initialize Gemini 2.0 Flash LLM with fallback
+        try:
+            self.llm = ChatGoogleGenerativeAI(
+                model="gemini-2.0-flash-exp",
+                google_api_key=Config.GOOGLE_API_KEY,
+                temperature=0.1,  # Lower temperature for more factual processing
+                max_tokens=1500
+            )
+            # Test the LLM
+            test_response = self.llm.invoke("Test")
+            self.llm_available = True
+            print("✅ Gemini LLM initialized successfully")
+        except Exception as e:
+            print(f"⚠️ Gemini LLM failed to initialize: {e}")
+            print("🔄 Using fallback processing mode")
+            self.llm_available = False
+            self.llm = None
         
         # Initialize memory for processing context
         self.memory = ConversationBufferMemory(
@@ -336,6 +346,11 @@ Thought: {agent_scratchpad}"""
                 data_id = f"unknown_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
                 source = "unknown"
             
+            # If LLM is not available, use fallback structuring
+            if not self.llm_available:
+                print("🔄 Using fallback data structuring (no LLM)")
+                return self._fallback_structure_data(raw_text, data_id, source)
+            
             print(f"🧠 Using LLM to structure raw data: {raw_text[:80]}...")
             
             # Create LLM prompt for data structuring
@@ -397,19 +412,62 @@ Be precise and factual. If something is unclear, make a reasonable inference bas
             
         except Exception as e:
             print(f"❌ Error structuring raw data: {str(e)}")
-            # Fallback: create minimal structured data
-            fallback_content = str(raw_data) if not isinstance(raw_data, str) else raw_data
-            return {
-                "id": f"fallback_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
-                "content": fallback_content[:500],
-                "location": "Bangalore",
-                "category": "general",
-                "source": "unknown",
-                "urgency": "low",
-                "keywords": [],
-                "timestamp": datetime.now().isoformat(),
-                "processing_step": "fallback_structured"
-            }
+            # Use fallback structuring
+            return self._fallback_structure_data(raw_text, data_id, source)
+    
+    def _fallback_structure_data(self, raw_text: str, data_id: str, source: str) -> Dict[str, Any]:
+        """
+        Fallback data structuring when LLM is not available
+        Uses simple heuristics to extract structured information
+        """
+        print(f"🔄 Fallback structuring for: {raw_text[:50]}...")
+        
+        # Simple location detection
+        location = "Bangalore"  # Default
+        for known_location in self.bangalore_locations:
+            if known_location.lower() in raw_text.lower():
+                location = known_location
+                break
+        
+        # Simple category detection
+        content_lower = raw_text.lower()
+        if any(word in content_lower for word in ['traffic', 'jam', 'road', 'accident']):
+            category = "traffic"
+        elif any(word in content_lower for word in ['weather', 'rain', 'temperature', 'storm']):
+            category = "weather"
+        elif any(word in content_lower for word in ['metro', 'bus', 'transport']):
+            category = "transportation"
+        elif any(word in content_lower for word in ['event', 'festival', 'celebration']):
+            category = "events"
+        else:
+            category = "general"
+        
+        # Simple urgency detection
+        if any(word in content_lower for word in ['emergency', 'urgent', 'critical', 'accident']):
+            urgency = "high"
+        elif any(word in content_lower for word in ['delay', 'problem', 'issue']):
+            urgency = "medium"
+        else:
+            urgency = "low"
+        
+        # Extract keywords
+        keywords = []
+        for word in raw_text.split():
+            if len(word) > 3 and word.lower() not in ['the', 'and', 'for', 'with', 'this', 'that']:
+                keywords.append(word.lower())
+        keywords = keywords[:5]  # Limit to 5 keywords
+        
+        return {
+            "id": data_id,
+            "content": raw_text[:500],  # Truncate if too long
+            "location": location,
+            "category": category,
+            "source": source,
+            "urgency": urgency,
+            "keywords": keywords,
+            "timestamp": datetime.now().isoformat(),
+            "processing_step": "fallback_structured"
+        }
     
     def _parse_llm_structured_response(self, response_text: str) -> Dict[str, Any]:
         """
@@ -478,6 +536,11 @@ Be precise and factual. If something is unclear, make a reasonable inference bas
             Dictionary with credibility assessment
         """
         try:
+            # If LLM is not available, use fallback processing
+            if not self.llm_available:
+                print("🔄 Using fallback fact-checking (no LLM)")
+                return self._fallback_fact_check(content, location)
+            
             fact_check_prompt = f"""
 Please evaluate the credibility of this information about {location}:
 
@@ -530,13 +593,59 @@ Format your response as: CREDIBLE: true/false | SCORE: 0.X | REASON: your explan
             
         except Exception as e:
             print(f"Error in fact-checking: {e}")
-            # Default to accepting data with low credibility if fact-check fails
-            return {
-                "is_credible": True,
-                "credibility_score": 0.3,
-                "reason": f"Fact-check failed: {str(e)}",
-                "timestamp": datetime.now().isoformat()
-            }
+            # Use fallback if LLM fails
+            return self._fallback_fact_check(content, location)
+    
+    def _fallback_fact_check(self, content: str, location: str) -> Dict[str, Any]:
+        """
+        Fallback fact-checking when LLM is not available
+        Uses simple heuristics to determine credibility
+        """
+        print(f"🔄 Fallback fact-checking for: {content[:50]}...")
+        
+        # Simple heuristics for credibility
+        content_lower = content.lower()
+        
+        # Positive indicators
+        positive_indicators = [
+            'traffic', 'weather', 'metro', 'bus', 'road', 'construction',
+            'bangalore', 'bengaluru', 'koramangala', 'whitefield', 'electronic city',
+            'rain', 'sunny', 'temperature', 'cafe', 'restaurant', 'hospital',
+            'event', 'festival', 'conference', 'meeting', 'office'
+        ]
+        
+        # Negative indicators
+        negative_indicators = [
+            'spam', 'advertisement', 'promotion', 'buy now', 'click here',
+            'lottery', 'winner', 'free money', 'urgent', 'limited time'
+        ]
+        
+        # Calculate simple credibility score
+        positive_count = sum(1 for indicator in positive_indicators if indicator in content_lower)
+        negative_count = sum(1 for indicator in negative_indicators if indicator in content_lower)
+        
+        # Base score
+        base_score = 0.6  # Assume reasonable credibility for Bangalore-related content
+        
+        # Adjust based on indicators
+        if positive_count > 0:
+            base_score += 0.2
+        if negative_count > 0:
+            base_score -= 0.3
+        
+        # Ensure score is between 0 and 1
+        credibility_score = max(0.0, min(1.0, base_score))
+        
+        # Determine if credible
+        is_credible = credibility_score >= 0.5
+        
+        return {
+            "is_credible": is_credible,
+            "credibility_score": credibility_score,
+            "reason": f"Fallback processing: {positive_count} positive, {negative_count} negative indicators",
+            "full_response": "Fallback fact-checking used",
+            "timestamp": datetime.now().isoformat()
+        }
     
     def _generate_english_summary(self, content: str, location: str, raw_data: Dict[str, Any]) -> str:
         """
@@ -551,6 +660,11 @@ Format your response as: CREDIBLE: true/false | SCORE: 0.X | REASON: your explan
             English summary string
         """
         try:
+            # If LLM is not available, use fallback summary
+            if not self.llm_available:
+                print("🔄 Using fallback summary generation (no LLM)")
+                return self._fallback_generate_summary(content, location, raw_data)
+            
             # Create context information
             category = raw_data.get('category', 'general')
             source = raw_data.get('source', 'unknown')
@@ -595,8 +709,34 @@ Please provide only the summary, no additional text.
             
         except Exception as e:
             print(f"Error generating summary: {e}")
-            # Fallback summary
-            return f"Summary of {raw_data.get('category', 'information')} in {location}: {content[:200]}..."
+            # Use fallback summary
+            return self._fallback_generate_summary(content, location, raw_data)
+    
+    def _fallback_generate_summary(self, content: str, location: str, raw_data: Dict[str, Any]) -> str:
+        """
+        Fallback summary generation when LLM is not available
+        Creates simple summaries using heuristics
+        """
+        print(f"🔄 Fallback summary generation for: {content[:50]}...")
+        
+        category = raw_data.get('category', 'general')
+        source = raw_data.get('source', 'unknown')
+        
+        # Create simple summary based on category
+        if category == "traffic":
+            summary = f"Traffic update for {location}: {content[:150]}..."
+        elif category == "weather":
+            summary = f"Weather information for {location}: {content[:150]}..."
+        elif category == "events":
+            summary = f"Event update for {location}: {content[:150]}..."
+        else:
+            summary = f"Information about {category} in {location}: {content[:150]}..."
+        
+        # Ensure summary is not too long
+        if len(summary) > 300:
+            summary = summary[:300] + "..."
+        
+        return summary
     
     def _fact_check_data(self, content: str, location: str) -> Dict[str, Any]:
         """Perform comprehensive fact-checking"""
@@ -1278,6 +1418,82 @@ Please provide only the summary, no additional text.
             "agent": "Agent-2 (Data Processing)",
             "timestamp": datetime.now().isoformat()
         }
+    
+    def vectorize_and_summarize_by_location(self, input_text: str, top_k: int = 10, similarity_threshold: float = 0.5) -> Dict[str, Any]:
+        """
+        Vectorize input, find similar documents, separate by location, and summarize using LLM
+        
+        Args:
+            input_text: Text to search for
+            top_k: Number of similar documents to retrieve
+            similarity_threshold: Minimum similarity score
+            
+        Returns:
+            Dictionary with search results organized by location
+        """
+        try:
+            # Search for similar documents
+            similar_docs = self.vector_store.search_similar(input_text, k=top_k)
+            
+            # Filter by similarity threshold
+            filtered_docs = [doc for doc in similar_docs if doc.get('similarity_score', 0) >= similarity_threshold]
+            
+            # Group by location
+            location_groups = {}
+            for doc in filtered_docs:
+                location = doc.get('location', 'Bangalore')
+                if location not in location_groups:
+                    location_groups[location] = []
+                location_groups[location].append(doc)
+            
+            # Generate summaries for each location
+            location_summaries = {}
+            for location, docs in location_groups.items():
+                if docs:
+                    # Combine all content for this location
+                    combined_content = " ".join([doc.get('summary', doc.get('content', '')) for doc in docs])
+                    
+                    # Generate location summary using LLM
+                    summary_prompt = f"""
+                    Summarize the following information about {location}, Bangalore:
+                    
+                    {combined_content[:1000]}
+                    
+                    Please provide a concise summary (2-3 sentences) focusing on:
+                    1. Key events or updates
+                    2. Current situation
+                    3. Important details for residents
+                    
+                    Summary:
+                    """
+                    
+                    try:
+                        result = self.llm.invoke(summary_prompt)
+                        location_summaries[location] = result.content.strip()
+                    except Exception as e:
+                        location_summaries[location] = f"Summary for {location}: {len(docs)} relevant documents found."
+            
+            return {
+                "status": "success",
+                "input_query": input_text,
+                "total_similar_docs": len(filtered_docs),
+                "locations_found": list(location_groups.keys()),
+                "location_summaries": location_summaries,
+                "agent": "Agent-2 (Data Processing)",
+                "timestamp": datetime.now().isoformat()
+            }
+            
+        except Exception as e:
+            return {
+                "status": "error",
+                "input_query": input_text,
+                "total_similar_docs": 0,
+                "locations_found": [],
+                "location_summaries": {},
+                "agent": "Agent-2 (Data Processing)",
+                "timestamp": datetime.now().isoformat(),
+                "error": str(e)
+            }
 
 # Create a global instance for easy import
 data_processing_agent = DataProcessingAgent() 
