@@ -204,6 +204,72 @@ class RealWeatherAPI:
         except Exception as e:
             return self._get_fallback_forecast(location, str(e))
     
+    def get_current_weather_by_coordinates(self, lat: float, lng: float) -> Dict[str, Any]:
+        """
+        Get current weather for coordinates using OpenWeatherMap API
+        
+        Args:
+            lat: Latitude
+            lng: Longitude
+        
+        Returns:
+            Dictionary with current weather data
+        """
+        try:
+            url = f"{self.base_url}/weather"
+            params = {
+                "lat": lat,
+                "lon": lng,
+                "appid": self.api_key,
+                "units": "metric"  # Celsius
+            }
+            
+            response = requests.get(url, params=params, timeout=10)
+            
+            if response.status_code == 401:
+                return self._get_fallback_weather_by_coordinates(lat, lng, "Invalid API key")
+            elif response.status_code == 404:
+                return self._get_fallback_weather_by_coordinates(lat, lng, "Location not found")
+            elif response.status_code != 200:
+                return self._get_fallback_weather_by_coordinates(lat, lng, f"API error: {response.status_code}")
+            
+            data = response.json()
+            
+            # Transform API response to our format
+            weather_data = {
+                "location": f"Coordinates ({lat}, {lng})",
+                "coordinates": {"lat": lat, "lng": lng},
+                "temperature": data["main"]["temp"],
+                "feels_like": data["main"]["feels_like"],
+                "humidity": data["main"]["humidity"],
+                "pressure": data["main"]["pressure"],
+                "visibility": data.get("visibility", 10000) / 1000,  # Convert to km, default 10km
+                "wind_speed": data.get("wind", {}).get("speed", 0),
+                "wind_direction": data.get("wind", {}).get("deg", 0),
+                "weather": data["weather"][0]["main"] if data.get("weather") else "Unknown",
+                "description": data["weather"][0]["description"] if data.get("weather") else "No description",
+                "icon": data["weather"][0]["icon"] if data.get("weather") else "01d",
+                "clouds": data.get("clouds", {}).get("all", 0),
+                "sunrise": self._safe_timestamp_format(data.get("sys", {}).get("sunrise")),
+                "sunset": self._safe_timestamp_format(data.get("sys", {}).get("sunset")),
+                "timestamp": datetime.now().isoformat(),
+                "source": "OpenWeatherMap (coordinates)",
+                "api_status": "success"
+            }
+            
+            # Add weather alerts if any
+            weather_data["alerts"] = self._check_weather_alerts(weather_data)
+            
+            print(f"🌤️  Real weather data retrieved for coordinates ({lat}, {lng}): {weather_data['temperature']}°C, {weather_data['description']}")
+            return weather_data
+            
+        except requests.exceptions.Timeout:
+            return self._get_fallback_weather_by_coordinates(lat, lng, "API timeout")
+        except requests.exceptions.RequestException as e:
+            return self._get_fallback_weather_by_coordinates(lat, lng, f"Network error: {str(e)}")
+        except Exception as e:
+            return self._get_fallback_weather_by_coordinates(lat, lng, f"Unexpected error: {str(e)}")
+
     def _safe_timestamp_format(self, timestamp: Optional[int]) -> str:
         """
         Safely format timestamp to HH:MM format
@@ -263,27 +329,9 @@ class RealWeatherAPI:
         print(f"🌐 OpenWeatherMap API failed for {location}: {error_reason}. Using fallback data.")
         
         return {
-            "location": location,
-            "temperature": 28,  # Typical Bangalore temperature
-            "feels_like": 32,
-            "humidity": 65,
-            "pressure": 1013,
-            "visibility": 10,
-            "wind_speed": 3,
-            "wind_direction": 180,
-            "weather": "Partly Cloudy",
-            "description": "partly cloudy skies",
-            "clouds": 40,
-            "sunrise": "06:00",
-            "sunset": "18:30",
-            "timestamp": datetime.now().isoformat(),
-            "source": "Fallback Data",
-            "api_status": "failed",
-            "error_reason": error_reason,
-            "alerts": [],
-            "coordinates": {"lat": 12.9716, "lng": 77.5946}
+            "error":"unable To fetch location"
         }
-    
+
     def _get_fallback_forecast(self, location: str, error_reason: str) -> Dict[str, Any]:
         """Return fallback forecast data when API fails"""
         print(f"🌐 OpenWeatherMap forecast API failed for {location}: {error_reason}. Using fallback data.")
@@ -310,4 +358,20 @@ class RealWeatherAPI:
             "source": "Fallback Data",
             "api_status": "failed",
             "error_reason": error_reason
+        } 
+
+    def _get_fallback_weather_by_coordinates(self, lat: float, lng: float, error_reason: str) -> Dict[str, Any]:
+        """
+        Fallback weather data when API fails
+        
+        Args:
+            lat: Latitude
+            lng: Longitude
+            error_reason: Reason for the fallback
+        
+        Returns:
+            Dictionary with fallback weather data
+        """
+        return {
+            "error":"unable To fetch location"
         } 

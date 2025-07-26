@@ -9,6 +9,8 @@ import json
 from datetime import datetime
 from langchain_google_genai import ChatGoogleGenerativeAI
 from config import Config
+from real_apis.maps_api import RealGoogleMapsAPI
+from real_apis.weather_api import RealWeatherAPI
 
 class QueryRouter:
     """
@@ -19,13 +21,17 @@ class QueryRouter:
     """
     
     def __init__(self):
-        """Initialize the router with Gemini LLM"""
+        """Initialize the router with Gemini LLM and real APIs"""
         self.llm = ChatGoogleGenerativeAI(
             model="gemini-2.0-flash-lite",
             google_api_key=Config.GOOGLE_API_KEY,
             temperature=0.1,  # Low temperature for consistent analysis
             max_tokens=500
         )
+        
+        # Initialize real APIs
+        self.maps_api = RealGoogleMapsAPI()
+        self.weather_api = RealWeatherAPI()
         
         # Known Bangalore locations for spell correction
         self.bangalore_locations = [
@@ -60,6 +66,11 @@ class QueryRouter:
             # Parse the response
             analysis = self._parse_analysis_response(response_text, user_query)
             
+            # If location is detected, get coordinates using Maps API
+            # if analysis.get("location"):
+            #     coordinates = self._get_coordinates_for_location(analysis["location"])
+            #     analysis["coordinates"] = coordinates
+            
             # Add metadata
             analysis.update({
                 "original_query": user_query,
@@ -83,6 +94,8 @@ You are a query analyzer for a Bangalore City AI Agent. Analyze this user query 
 
 USER QUERY: "{user_query}"
 
+IMPORTANT RULE: For any user query that mentions a location, the system will automatically fetch the coordinates for that location using the Maps API before making any downstream API calls (weather, places, etc.). This ensures accurate data retrieval using precise coordinates rather than location names.
+
 Analyze and respond with EXACT JSON format:
 
 {{
@@ -105,6 +118,11 @@ ANALYSIS RULES:
    
    If misspelled, correct it (e.g., "koramanagla" → "Koramangala")
    If no location mentioned, use null
+   
+   NOTE: When a location is detected, the system will automatically:
+   - Fetch coordinates using Google Maps Geocoding API
+   - Use those coordinates for weather, places, and other API calls
+   - This ensures more accurate results than using location names
 
 3. **Corrected Query**: Fix spelling, grammar, make it clearer
 
@@ -138,7 +156,7 @@ Now analyze the user query and respond with JSON only:
         try:
             # Try to extract JSON from response
             import re
-            print(response_text)
+            print(f"hii2 .. \n {response_text}")
             json_match = re.search(r'\{.*\}', response_text, re.DOTALL)
             
             if json_match:
@@ -177,7 +195,7 @@ Now analyze the user query and respond with JSON only:
         if analysis["query_type"] not in ["conversational", "data_needed"]:
             analysis["query_type"] = "data_needed"
         
-        # Validate location against known locations
+        # # Validate location against known locations
         if analysis["location"]:
             corrected_location = self._correct_location_spelling(analysis["location"])
             analysis["location"] = corrected_location
@@ -214,9 +232,6 @@ You are a location spell-checker for Bangalore city areas.
 TASK: Correct the spelling of this location name if it's misspelled, or return it unchanged if correct.
 
 INPUT LOCATION: "{location}"
-
-KNOWN BANGALORE LOCATIONS:
-{', '.join(self.bangalore_locations[:20])}
 
 RULES:
 1. If the input matches a known location exactly, return it as-is
@@ -298,6 +313,44 @@ OUTPUT:"""
         
         return fallback
 
+    def get_weather_by_coordinates(self, coordinates: Dict[str, float]) -> Optional[Dict[str, Any]]:
+        """
+        Get weather using coordinates via the real Weather API
+        
+        Args:
+            coordinates: Dictionary with lat and lng
+            
+        Returns:
+            Weather data dictionary or None if failed
+        """
+        try:
+            if coordinates and "lat" in coordinates and "lng" in coordinates:
+                weather_data = self.weather_api.get_current_weather_by_coordinates(
+                    coordinates["lat"], 
+                    coordinates["lng"]
+                )
+                return weather_data
+            else:
+                print("⚠️  Invalid coordinates provided for weather lookup")
+                return None
+        except Exception as e:
+            print(f"⚠️  Error getting weather by coordinates: {str(e)}")
+            return None
+    
+    def process_weather_query(self, analysis: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """
+        Process a weather query using coordinates
+        
+        Args:
+            analysis: Query analysis with location and coordinates
+            
+        Returns:
+            Weather data or None if failed
+        """
+        if analysis.get("query_intent") == "weather" and analysis.get("coordinates"):
+            return self.get_weather_by_coordinates(analysis["coordinates"])
+        return None
+
 # Example usage and testing
 def test_query_router():
     """Test the query router with sample queries"""
@@ -322,10 +375,19 @@ def test_query_router():
         analysis = router.analyze_query(query)
         print(f"Type: {analysis['query_type']}")
         print(f"Location: {analysis['location']}")
+        print(f"Coordinates: {analysis.get('coordinates', 'None')}")
         print(f"Corrected: '{analysis['corrected_query']}'")
         print(f"Tools needed: {analysis['needs_tools']}")
         print(f"Intent: {analysis['query_intent']}")
         print(f"Confidence: {analysis['confidence']}")
+        
+        # Demonstrate weather query processing
+        if analysis.get('query_intent') == 'weather' and analysis.get('coordinates'):
+            weather_data = router.process_weather_query(analysis)
+            if weather_data:
+                print(f"🌤️  Weather: {weather_data.get('temperature', 'N/A')}°C, {weather_data.get('description', 'N/A')}")
+            else:
+                print("❌ Weather data not available")
 
 if __name__ == "__main__":
     test_query_router() 
