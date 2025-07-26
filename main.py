@@ -17,9 +17,6 @@ import argparse
 from datetime import datetime
 
 from agents.agent1 import query_agent
-from agents.agent2 import data_processing_agent
-from service.data_service import data_service
-from config import Config
 
 def print_banner():
     """Print application banner"""

@@ -15,9 +15,8 @@ import asyncio
 import json
 
 # Import our agents and services
-from agents.agent1 import query_agent
-from agents.agent3 import data_processing_agent  # Using Agent-3 instead of Agent-2
-from service.data_service import data_service
+from agents.agent1 import query_agent # Using Agent-3 instead of Agent-2
+from agents.travel_planning_agent import travel_agent, TravelRequest
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -104,6 +103,28 @@ class ServiceStatusResponse(BaseModel):
     vector_store_stats: Dict[str, Any]
     timestamp: str
 
+class TravelPlanningRequest(BaseModel):
+    source: str
+    destination: str
+    start_time: str
+    events: Optional[List[str]] = []
+
+class TravelPlanningResponse(BaseModel):
+    status: str
+    source: str
+    destination: str
+    departure_time: str
+    arrival_time: str
+    travel_duration: str
+    route_summary: str
+    weather_conditions: Dict[str, Any]
+    events_along_route: List[Dict[str, Any]]
+    recommendations: List[str]
+    timeline: List[Dict[str, str]]
+    total_score: float
+    timestamp: str
+    error: Optional[str] = None
+
 # Health check endpoint
 @app.get("/")
 async def root():
@@ -116,6 +137,7 @@ async def root():
             "process_data": "/api/v1/process-data",
             "vector_search": "/api/v1/vector-search",
             "service_status": "/api/v1/service/status",
+            "travel_planning": "/api/v1/travel/plan",
             "weather": "/api/v1/weather/{location}",
             "traffic": "/api/v1/traffic/{area}",
             "places": "/api/v1/places/{place_type}/{location}"
@@ -390,6 +412,66 @@ async def vector_search_endpoint(request: VectorSearchRequest):
             status_code=500,
             detail=f"Error in vector search: {str(e)}"
         )
+
+# Travel Planning Endpoint
+@app.post("/api/v1/travel/plan", response_model=TravelPlanningResponse)
+async def plan_travel(request: TravelPlanningRequest):
+    """
+    Create a comprehensive travel plan with route analysis, weather, and events
+    """
+    try:
+        logger.info(f"Planning travel: {request.source} → {request.destination}")
+        
+        # Create travel request
+        travel_request = TravelRequest(
+            source=request.source,
+            destination=request.destination,
+            start_time=request.start_time,
+            events=request.events
+        )
+        
+        # Get travel plan from agent
+        travel_plan = travel_agent.plan_journey(travel_request)
+        
+        response = TravelPlanningResponse(
+            status="success",
+            source=travel_plan.source,
+            destination=travel_plan.destination,
+            departure_time=travel_plan.departure_time,
+            arrival_time=travel_plan.arrival_time,
+            travel_duration=travel_plan.travel_duration,
+            route_summary=travel_plan.route_summary,
+            weather_conditions=travel_plan.weather_conditions,
+            events_along_route=travel_plan.events_along_route,
+            recommendations=travel_plan.recommendations,
+            timeline=travel_plan.timeline,
+            total_score=travel_plan.total_score,
+            timestamp=datetime.now().isoformat()
+        )
+        
+        logger.info(f"Travel plan created successfully: {travel_plan.total_score:.2f} score")
+        return response
+        
+    except Exception as e:
+        logger.error(f"Error in travel planning: {e}")
+        
+        error_response = TravelPlanningResponse(
+            status="error",
+            source=request.source,
+            destination=request.destination,
+            departure_time="TBD",
+            arrival_time="TBD",
+            travel_duration="TBD",
+            route_summary="Planning failed",
+            weather_conditions={"error": str(e)},
+            events_along_route=[],
+            recommendations=["Please try again or contact support"],
+            timeline=[],
+            total_score=0.0,
+            timestamp=datetime.now().isoformat(),
+            error=str(e)
+        )
+        return error_response
 
 # Service Management Endpoints
 @app.get("/api/v1/service/status", response_model=ServiceStatusResponse)
