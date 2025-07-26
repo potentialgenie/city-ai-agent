@@ -16,7 +16,7 @@ import json
 
 # Import our agents and services
 from agents.agent1 import query_agent
-from agents.agent2 import data_processing_agent
+from agents.agent3 import data_processing_agent  # Using Agent-3 instead of Agent-2
 from service.data_service import data_service
 
 # Configure logging
