@@ -1,0 +1,502 @@
+#!/usr/bin/env python3
+"""
+Real-Time Enhanced Conflict Detection System
+Runs every 10 minutes for instant live updates and notifications
+"""
+
+import asyncio
+import logging
+import schedule
+import time
+import json
+from datetime import datetime, timedelta
+from typing import List, Dict, Any, Optional
+from dataclasses import dataclass
+from enum import Enum
+import smtplib
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
+import requests
+
+from user_models import UserDatabase, UserProfile, UserEvent, FetchedEvent, EventConflict
+from enhanced_conflict_detection import EnhancedConflictDetector, SystemConflict
+
+# Configure logging
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(levelname)s - %(message)s',
+    handlers=[
+        logging.FileHandler('real_time_conflicts.log'),
+        logging.StreamHandler()
+    ]
+)
+logger = logging.getLogger(__name__)
+
+class NotificationType(Enum):
+    """Types of notifications"""
+    EMAIL = "email"
+    SMS = "sms"
+    PUSH = "push"
+    IN_APP = "in_app"
+
+class NotificationPriority(Enum):
+    """Notification priority levels"""
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    CRITICAL = "critical"
+
+@dataclass
+class UserNotification:
+    """User notification for conflicts"""
+    notification_id: str
+    user_id: str
+    conflict_id: str
+    notification_type: NotificationType
+    priority: NotificationPriority
+    title: str
+    message: str
+    conflict_details: Dict[str, Any]
+    sent_at: datetime = None
+    read_at: Optional[datetime] = None
+    
+    def __post_init__(self):
+        if self.sent_at is None:
+            self.sent_at = datetime.now()
+
+class RealTimeConflictDetector:
+    """Real-time conflict detection system running every 10 minutes"""
+    
+    def __init__(self, user_db: UserDatabase, config: Dict[str, Any] = None):
+        self.user_db = user_db
+        self.enhanced_detector = EnhancedConflictDetector(user_db)
+        self.config = config or self._default_config()
+        self.last_run = None
+        self.notification_history = []
+        
+        # Initialize notification services
+        self._init_notification_services()
+    
+    def _default_config(self) -> Dict[str, Any]:
+        """Default configuration"""
+        return {
+            "check_interval_minutes": 10,
+            "notification_enabled": True,
+            "email_enabled": True,
+            "sms_enabled": False,
+            "push_enabled": False,
+            "in_app_enabled": True,
+            "min_severity_for_notification": "medium",
+            "max_notifications_per_user_per_hour": 3,
+            "notification_cooldown_minutes": 30
+        }
+    
+    def _init_notification_services(self):
+        """Initialize notification services"""
+        self.email_service = EmailNotificationService(self.config)
+        self.sms_service = SMSNotificationService(self.config)
+        self.push_service = PushNotificationService(self.config)
+        self.in_app_service = InAppNotificationService(self.config)
+    
+    async def start_real_time_detection(self):
+        """Start the real-time conflict detection service"""
+        logger.info("🚀 Starting Real-Time Conflict Detection Service")
+        logger.info(f"⏰ Running every {self.config['check_interval_minutes']} minutes")
+        
+        # Schedule the detection job
+        schedule.every(self.config['check_interval_minutes']).minutes.do(
+            self._run_detection_cycle
+        )
+        
+        # Run initial detection
+        await self._run_detection_cycle()
+        
+        # Keep the service running
+        while True:
+            try:
+                schedule.run_pending()
+                await asyncio.sleep(60)  # Check every minute
+            except KeyboardInterrupt:
+                logger.info("🛑 Stopping Real-Time Conflict Detection Service")
+                break
+            except Exception as e:
+                logger.error(f"❌ Error in detection cycle: {e}")
+                await asyncio.sleep(60)  # Wait before retrying
+    
+    async def _run_detection_cycle(self):
+        """Run one detection cycle"""
+        try:
+            start_time = datetime.now()
+            logger.info(f"🔄 Starting detection cycle at {start_time}")
+            
+            # 1. Detect system-wide conflicts
+            conflicts = await self._detect_conflicts()
+            
+            # 2. Process and filter conflicts
+            new_conflicts = await self._filter_new_conflicts(conflicts)
+            
+            # 3. Generate notifications
+            notifications = await self._generate_notifications(new_conflicts)
+            
+            # 4. Send notifications
+            await self._send_notifications(notifications)
+            
+            # 5. Update tracking
+            self.last_run = start_time
+            
+            end_time = datetime.now()
+            duration = (end_time - start_time).total_seconds()
+            logger.info(f"✅ Detection cycle completed in {duration:.2f} seconds")
+            logger.info(f"📊 Found {len(conflicts)} total conflicts, {len(new_conflicts)} new conflicts")
+            logger.info(f"📧 Sent {len(notifications)} notifications")
+            
+        except Exception as e:
+            logger.error(f"❌ Error in detection cycle: {e}")
+    
+    async def _detect_conflicts(self) -> List[SystemConflict]:
+        """Detect all system conflicts"""
+        try:
+            # Get conflicts for next 24 hours
+            tomorrow = datetime.now() + timedelta(days=1)
+            conflicts = await self.enhanced_detector.detect_system_conflicts(tomorrow)
+            
+            # Also check today's conflicts
+            today_conflicts = await self.enhanced_detector.detect_system_conflicts(datetime.now())
+            conflicts.extend(today_conflicts)
+            
+            return conflicts
+        except Exception as e:
+            logger.error(f"❌ Error detecting conflicts: {e}")
+            return []
+    
+    async def _filter_new_conflicts(self, conflicts: List[SystemConflict]) -> List[SystemConflict]:
+        """Filter out conflicts that have already been notified"""
+        new_conflicts = []
+        
+        for conflict in conflicts:
+            # Check if this conflict is new or severity has increased
+            if self._is_new_or_escalated_conflict(conflict):
+                new_conflicts.append(conflict)
+        
+        return new_conflicts
+    
+    def _is_new_or_escalated_conflict(self, conflict: SystemConflict) -> bool:
+        """Check if conflict is new or severity has increased"""
+        # Check notification history for this conflict
+        for notification in self.notification_history:
+            if (notification.conflict_id == conflict.conflict_id and
+                notification.sent_at > datetime.now() - timedelta(hours=1)):
+                # Conflict was notified recently, check if severity increased
+                if self._severity_increased(notification, conflict):
+                    return True
+                return False
+        
+        return True
+    
+    def _severity_increased(self, previous_notification: UserNotification, 
+                          current_conflict: SystemConflict) -> bool:
+        """Check if conflict severity has increased"""
+        severity_levels = {
+            "low": 1,
+            "medium": 2,
+            "high": 3,
+            "critical": 4
+        }
+        
+        previous_severity = severity_levels.get(previous_notification.priority.value, 1)
+        current_severity = severity_levels.get(current_conflict.severity, 1)
+        
+        return current_severity > previous_severity
+    
+    async def _generate_notifications(self, conflicts: List[SystemConflict]) -> List[UserNotification]:
+        """Generate notifications for conflicts"""
+        notifications = []
+        
+        for conflict in conflicts:
+            # Check if severity meets notification threshold
+            if not self._should_notify(conflict):
+                continue
+            
+            # Generate notifications for each affected user
+            for user_id in conflict.affected_users:
+                # Check notification limits
+                if self._exceeded_notification_limit(user_id):
+                    continue
+                
+                notification = await self._create_user_notification(user_id, conflict)
+                if notification:
+                    notifications.append(notification)
+        
+        return notifications
+    
+    def _should_notify(self, conflict: SystemConflict) -> bool:
+        """Check if conflict should trigger notification"""
+        severity_levels = {
+            "low": 1,
+            "medium": 2,
+            "high": 3,
+            "critical": 4
+        }
+        
+        min_severity = severity_levels.get(self.config["min_severity_for_notification"], 2)
+        conflict_severity = severity_levels.get(conflict.severity, 1)
+        
+        return conflict_severity >= min_severity
+    
+    def _exceeded_notification_limit(self, user_id: str) -> bool:
+        """Check if user has exceeded notification limits"""
+        recent_notifications = [
+            n for n in self.notification_history
+            if n.user_id == user_id and 
+            n.sent_at > datetime.now() - timedelta(hours=1)
+        ]
+        
+        return len(recent_notifications) >= self.config["max_notifications_per_user_per_hour"]
+    
+    async def _create_user_notification(self, user_id: str, 
+                                      conflict: SystemConflict) -> Optional[UserNotification]:
+        """Create notification for specific user"""
+        try:
+            # Get user details
+            user = self.user_db.get_user(user_id=user_id)
+            if not user:
+                return None
+            
+            # Create notification content
+            title, message = self._create_notification_content(user, conflict)
+            
+            # Determine priority
+            priority = self._determine_priority(conflict)
+            
+            # Create notification
+            notification = UserNotification(
+                notification_id=f"notif_{user_id}_{conflict.conflict_id}_{int(datetime.now().timestamp())}",
+                user_id=user_id,
+                conflict_id=conflict.conflict_id,
+                notification_type=NotificationType.IN_APP,
+                priority=priority,
+                title=title,
+                message=message,
+                conflict_details=conflict.__dict__
+            )
+            
+            return notification
+            
+        except Exception as e:
+            logger.error(f"❌ Error creating notification for user {user_id}: {e}")
+            return None
+    
+    def _create_notification_content(self, user: UserProfile, 
+                                   conflict: SystemConflict) -> tuple[str, str]:
+        """Create notification title and message"""
+        conflict_type_names = {
+            "multi_user_time_conflict": "Time Conflict",
+            "location_capacity_conflict": "Location Conflict", 
+            "traffic_impact_conflict": "Traffic Impact",
+            "resource_conflict": "Resource Conflict"
+        }
+        
+        conflict_name = conflict_type_names.get(conflict.conflict_type.value, "Conflict")
+        
+        title = f"⚠️ {conflict_name} Alert"
+        
+        message = f"""
+Hello {user.username},
+
+{conflict.description}
+
+**Impact Analysis:**
+- Affected Users: {len(conflict.affected_users)}
+- Severity: {conflict.severity.upper()}
+
+**Suggested Actions:**
+{chr(10).join(f"• {resolution}" for resolution in conflict.suggested_resolutions[:3])}
+
+**City Events Involved:**
+{chr(10).join(f"• {event.get('title', 'Unknown Event')}" for event in conflict.city_events[:2])}
+
+Please check your schedule and consider adjusting your plans.
+
+Best regards,
+City AI Agent
+        """.strip()
+        
+        return title, message
+    
+    def _determine_priority(self, conflict: SystemConflict) -> NotificationPriority:
+        """Determine notification priority based on conflict severity"""
+        priority_map = {
+            "low": NotificationPriority.LOW,
+            "medium": NotificationPriority.MEDIUM,
+            "high": NotificationPriority.HIGH,
+            "critical": NotificationPriority.CRITICAL
+        }
+        
+        return priority_map.get(conflict.severity, NotificationPriority.MEDIUM)
+    
+    async def _send_notifications(self, notifications: List[UserNotification]):
+        """Send notifications to users"""
+        for notification in notifications:
+            try:
+                # Send based on notification type
+                if notification.notification_type == NotificationType.EMAIL:
+                    await self.email_service.send_notification(notification)
+                elif notification.notification_type == NotificationType.SMS:
+                    await self.sms_service.send_notification(notification)
+                elif notification.notification_type == NotificationType.PUSH:
+                    await self.push_service.send_notification(notification)
+                elif notification.notification_type == NotificationType.IN_APP:
+                    await self.in_app_service.send_notification(notification)
+                
+                # Add to history
+                self.notification_history.append(notification)
+                
+                logger.info(f"📧 Sent {notification.notification_type.value} notification to user {notification.user_id}")
+                
+            except Exception as e:
+                logger.error(f"❌ Error sending notification to user {notification.user_id}: {e}")
+
+class EmailNotificationService:
+    """Email notification service"""
+    
+    def __init__(self, config: Dict[str, Any]):
+        self.config = config
+        self.smtp_server = config.get("smtp_server", "smtp.gmail.com")
+        self.smtp_port = config.get("smtp_port", 587)
+        self.email_user = config.get("email_user")
+        self.email_password = config.get("email_password")
+    
+    async def send_notification(self, notification: UserNotification):
+        """Send email notification"""
+        if not self.email_user or not self.email_password:
+            logger.warning("⚠️ Email credentials not configured")
+            return
+        
+        try:
+            # Get user email
+            user = UserDatabase().get_user(user_id=notification.user_id)
+            if not user:
+                return
+            
+            # Create email
+            msg = MIMEMultipart()
+            msg['From'] = self.email_user
+            msg['To'] = user.email
+            msg['Subject'] = notification.title
+            
+            msg.attach(MIMEText(notification.message, 'plain'))
+            
+            # Send email
+            with smtplib.SMTP(self.smtp_server, self.smtp_port) as server:
+                server.starttls()
+                server.login(self.email_user, self.email_password)
+                server.send_message(msg)
+                
+        except Exception as e:
+            logger.error(f"❌ Error sending email: {e}")
+
+class SMSNotificationService:
+    """SMS notification service"""
+    
+    def __init__(self, config: Dict[str, Any]):
+        self.config = config
+        self.api_key = config.get("sms_api_key")
+        self.api_url = config.get("sms_api_url")
+    
+    async def send_notification(self, notification: UserNotification):
+        """Send SMS notification"""
+        if not self.api_key:
+            logger.warning("⚠️ SMS API not configured")
+            return
+        
+        try:
+            # Get user phone number (would need to be added to user model)
+            user = UserDatabase().get_user(user_id=notification.user_id)
+            if not user:
+                return
+            
+            # Send SMS (implementation depends on SMS provider)
+            # This is a placeholder for actual SMS implementation
+            logger.info(f"📱 SMS notification would be sent to user {notification.user_id}")
+            
+        except Exception as e:
+            logger.error(f"❌ Error sending SMS: {e}")
+
+class PushNotificationService:
+    """Push notification service"""
+    
+    def __init__(self, config: Dict[str, Any]):
+        self.config = config
+        self.api_key = config.get("push_api_key")
+    
+    async def send_notification(self, notification: UserNotification):
+        """Send push notification"""
+        if not self.api_key:
+            logger.warning("⚠️ Push notification API not configured")
+            return
+        
+        try:
+            # Send push notification (implementation depends on provider)
+            # This is a placeholder for actual push notification implementation
+            logger.info(f"📲 Push notification would be sent to user {notification.user_id}")
+            
+        except Exception as e:
+            logger.error(f"❌ Error sending push notification: {e}")
+
+class InAppNotificationService:
+    """In-app notification service"""
+    
+    def __init__(self, config: Dict[str, Any]):
+        self.config = config
+    
+    async def send_notification(self, notification: UserNotification):
+        """Send in-app notification"""
+        try:
+            # Store notification in database for in-app display
+            # This would be implemented based on your frontend requirements
+            logger.info(f"🔔 In-app notification stored for user {notification.user_id}")
+            
+            # Example: Store in database for frontend to retrieve
+            self._store_in_app_notification(notification)
+            
+        except Exception as e:
+            logger.error(f"❌ Error sending in-app notification: {e}")
+    
+    def _store_in_app_notification(self, notification: UserNotification):
+        """Store notification for in-app display"""
+        # This would store the notification in a database table
+        # for the frontend to retrieve and display
+        pass
+
+# Configuration example
+DEFAULT_CONFIG = {
+    "check_interval_minutes": 10,
+    "notification_enabled": True,
+    "email_enabled": True,
+    "sms_enabled": False,
+    "push_enabled": False,
+    "in_app_enabled": True,
+    "min_severity_for_notification": "medium",
+    "max_notifications_per_user_per_hour": 3,
+    "notification_cooldown_minutes": 30,
+    "smtp_server": "smtp.gmail.com",
+    "smtp_port": 587,
+    "email_user": "your-email@gmail.com",
+    "email_password": "your-app-password"
+}
+
+# Usage example
+async def main():
+    """Start the real-time conflict detection service"""
+    print("🚀 Starting Real-Time Conflict Detection Service")
+    print("⏰ Running every 10 minutes for instant updates")
+    
+    # Initialize services
+    user_db = UserDatabase()
+    detector = RealTimeConflictDetector(user_db, DEFAULT_CONFIG)
+    
+    # Start the service
+    await detector.start_real_time_detection()
+
+if __name__ == "__main__":
+    asyncio.run(main()) 

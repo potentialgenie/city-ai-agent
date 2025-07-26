@@ -1,0 +1,34 @@
+[Unit]
+Description=Agent-3 Autonomous Data Collection Service
+Documentation=https://github.com/your-repo/city-ai-agent
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+User=bbharath
+Group=bbharath
+WorkingDirectory=/Users/bbharath/Desktop/google_agentic_AI/city-ai-agent
+Environment=PATH=/Users/bbharath/Desktop/google_agentic_AI/city-ai-agent/venv/bin
+ExecStart=/Users/bbharath/Desktop/google_agentic_AI/city-ai-agent/venv/bin/python autonomous_agent3_service.py start
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=agent3-autonomous
+
+# Security settings
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/Users/bbharath/Desktop/google_agentic_AI/city-ai-agent/data
+
+# Resource limits
+LimitNOFILE=65536
+MemoryMax=2G
+CPUQuota=50%
+
+[Install]
+WantedBy=multi-user.target 
