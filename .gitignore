@@ -169,7 +169,6 @@ data_service.log
 service.log
 
 # Vector Database Files
-vector_db/
 *.faiss
 *.pkl
 *.index
