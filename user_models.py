@@ -30,11 +30,9 @@ class ConflictSeverity(Enum):
 
 @dataclass
 class Location:
-    """Location with coordinates"""
+    """Location as string (for Firebase Auth compatibility)"""
     name: str
-    latitude: float
-    longitude: float
-    address: Optional[str] = None
+    address: str
     
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -116,11 +114,11 @@ class EventConflict:
 
 @dataclass
 class UserProfile:
-    """User profile with preferences and events"""
+    """User profile with preferences and events (Firebase Auth compatible)"""
     user_id: str
     username: str
     email: str
-    password_hash: str
+    firebase_uid: str  # Firebase Auth UID
     interests: List[str]  # ["music", "bangalore_news", "health", "traffic", "business"]
     home_location: Optional[Location] = None
     work_location: Optional[Location] = None
@@ -161,7 +159,7 @@ class UserDatabase:
                     user_id TEXT PRIMARY KEY,
                     username TEXT UNIQUE NOT NULL,
                     email TEXT UNIQUE NOT NULL,
-                    password_hash TEXT NOT NULL,
+                    firebase_uid TEXT UNIQUE NOT NULL,
                     interests TEXT,  -- JSON array
                     home_location TEXT,  -- JSON object
                     work_location TEXT,  -- JSON object
@@ -226,18 +224,17 @@ class UserDatabase:
             
             conn.commit()
     
-    def create_user(self, username: str, email: str, password: str, interests: List[str] = None) -> str:
-        """Create a new user"""
+    def create_user(self, username: str, email: str, firebase_uid: str, interests: List[str] = None) -> str:
+        """Create a new user with Firebase Auth"""
         user_id = str(uuid.uuid4())
-        password_hash = hashlib.sha256(password.encode()).hexdigest()
         
         with sqlite3.connect(self.db_path) as conn:
             cursor = conn.cursor()
             cursor.execute("""
-                INSERT INTO users (user_id, username, email, password_hash, interests, created_at, updated_at)
+                INSERT INTO users (user_id, username, email, firebase_uid, interests, created_at, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
             """, (
-                user_id, username, email, password_hash, 
+                user_id, username, email, firebase_uid, 
                 json.dumps(interests or []), 
                 datetime.now().isoformat(), 
                 datetime.now().isoformat()
@@ -246,8 +243,8 @@ class UserDatabase:
         
         return user_id
     
-    def get_user(self, user_id: str = None, email: str = None, username: str = None) -> Optional[UserProfile]:
-        """Get user by ID, email, or username"""
+    def get_user(self, user_id: str = None, email: str = None, username: str = None, firebase_uid: str = None) -> Optional[UserProfile]:
+        """Get user by ID, email, username, or Firebase UID"""
         with sqlite3.connect(self.db_path) as conn:
             cursor = conn.cursor()
             
@@ -257,6 +254,8 @@ class UserDatabase:
                 cursor.execute("SELECT * FROM users WHERE email = ?", (email,))
             elif username:
                 cursor.execute("SELECT * FROM users WHERE username = ?", (username,))
+            elif firebase_uid:
+                cursor.execute("SELECT * FROM users WHERE firebase_uid = ?", (firebase_uid,))
             else:
                 return None
             
@@ -275,7 +274,7 @@ class UserDatabase:
                 user_id=row[0],
                 username=row[1],
                 email=row[2],
-                password_hash=row[3],
+                firebase_uid=row[3],
                 interests=json.loads(row[4]) if row[4] else [],
                 home_location=self._json_to_location(row[5]) if row[5] else None,
                 work_location=self._json_to_location(row[6]) if row[6] else None,

@@ -62,20 +62,20 @@
 								"value": "application/json"
 							}
 						],
-						"body": {
-							"mode": "raw",
-							"raw": "{\n  \"username\": \"testuser\",\n  \"email\": \"test@example.com\",\n  \"password\": \"password123\",\n  \"interests\": [\"music\", \"bangalore_news\", \"traffic\"]\n}"
-						},
-						"url": {
-							"raw": "{{base_url}}/users",
-							"host": [
-								"{{base_url}}"
-							],
-							"path": [
-								"users"
-							]
-						},
-						"description": "Create a new user account"
+										"body": {
+					"mode": "raw",
+					"raw": "{\n  \"username\": \"testuser\",\n  \"email\": \"test@example.com\",\n  \"firebase_uid\": \"firebase_uid_12345\",\n  \"interests\": [\"music\", \"bangalore_news\", \"traffic\"]\n}"
+				},
+				"url": {
+					"raw": "{{base_url}}/users",
+					"host": [
+						"{{base_url}}"
+					],
+					"path": [
+						"users"
+					]
+				},
+				"description": "Create a new user account with Firebase Auth"
 					},
 					"response": [
 						{
@@ -108,7 +108,7 @@
 								}
 							],
 							"cookie": [],
-							"body": "{\n  \"user_id\": \"user_12345\",\n  \"username\": \"testuser\",\n  \"email\": \"test@example.com\",\n  \"interests\": [\"music\", \"bangalore_news\", \"traffic\"],\n  \"created_at\": \"2025-07-27T01:30:00Z\",\n  \"message\": \"User created successfully\"\n}"
+							"body": "{\n  \"user_id\": \"user_12345\",\n  \"username\": \"testuser\",\n  \"email\": \"test@example.com\",\n  \"firebase_uid\": \"firebase_uid_12345\",\n  \"interests\": [\"music\", \"bangalore_news\", \"traffic\"],\n  \"created_at\": \"2025-07-27T01:30:00Z\",\n  \"message\": \"User created successfully\"\n}"
 						},
 						{
 							"name": "Error Response - Email Already Exists",
@@ -931,8 +931,8 @@
 			"type": "string"
 		},
 		{
-			"key": "auth_token",
-			"value": "",
+			"key": "firebase_uid",
+			"value": "firebase_uid_12345",
 			"type": "string"
 		},
 		{

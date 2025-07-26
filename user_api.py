@@ -3,12 +3,10 @@ User Management API for City AI Agent
 Provides REST API endpoints for user management, events, and conflict detection
 """
 
-from fastapi import FastAPI, HTTPException, Depends, status
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastapi import FastAPI, HTTPException, Depends, status, Header
 from pydantic import BaseModel, EmailStr
 from typing import List, Optional, Dict, Any
 from datetime import datetime, date, timedelta
-import jwt
 import uuid
 import json
 
@@ -24,10 +22,8 @@ app = FastAPI(
     version="1.0.0"
 )
 
-# Security
-security = HTTPBearer()
-SECRET_KEY = "your-secret-key-here"  # In production, use environment variable
-ALGORITHM = "HS256"
+# Firebase Auth - Client will send Firebase ID token in Authorization header
+# The client should verify the token with Firebase and send the UID
 
 # Initialize database
 user_db = UserDatabase()
@@ -36,7 +32,7 @@ user_db = UserDatabase()
 class UserCreateRequest(BaseModel):
     username: str
     email: EmailStr
-    password: str
+    firebase_uid: str  # Firebase Auth UID
     interests: Optional[List[str]] = []
 
 class UserUpdateRequest(BaseModel):
@@ -48,9 +44,7 @@ class UserUpdateRequest(BaseModel):
 
 class LocationRequest(BaseModel):
     name: str
-    latitude: float
-    longitude: float
-    address: Optional[str] = None
+    address: str  # Simplified location storage
 
 class UserEventCreateRequest(BaseModel):
     title: str
@@ -111,39 +105,28 @@ class EventConflictResponse(BaseModel):
 class ConflictDetectionRequest(BaseModel):
     date: Optional[date] = None
 
-class LoginRequest(BaseModel):
-    email: EmailStr
-    password: str
+# Login is handled by Firebase Auth - no need for separate login endpoint
 
-# Authentication helper
-def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)) -> str:
-    """Extract user ID from JWT token"""
+# Firebase Auth helper
+async def get_current_user(firebase_uid: str = Header(..., alias="X-Firebase-UID")) -> str:
+    """Get current user from Firebase UID header"""
     try:
-        payload = jwt.decode(credentials.credentials, SECRET_KEY, algorithms=[ALGORITHM])
-        user_id = payload.get("user_id")
-        if user_id is None:
-            raise HTTPException(status_code=401, detail="Invalid token")
-        return user_id
-    except jwt.ExpiredSignatureError:
-        raise HTTPException(status_code=401, detail="Token expired")
-    except jwt.JWTError:
-        raise HTTPException(status_code=401, detail="Invalid token")
-
-def create_jwt_token(user_id: str) -> str:
-    """Create JWT token for user"""
-    payload = {"user_id": user_id, "exp": datetime.utcnow() + timedelta(days=7)}
-    return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
+        # Verify user exists in database
+        user = user_db.get_user(firebase_uid=firebase_uid)
+        if not user:
+            raise HTTPException(status_code=401, detail="User not found")
+        return user.user_id
+    except Exception as e:
+        raise HTTPException(status_code=401, detail="Invalid Firebase UID")
 
 # Helper functions
 def dict_to_location(location_dict: Dict[str, Any]) -> Optional[Location]:
-    """Convert dictionary to Location object"""
+    """Convert dictionary to Location object (simplified)"""
     if not location_dict:
         return None
     return Location(
         name=location_dict.get('name', ''),
-        latitude=location_dict.get('latitude', 0.0),
-        longitude=location_dict.get('longitude', 0.0),
-        address=location_dict.get('address')
+        address=location_dict.get('address', '')
     )
 
 # User Management Endpoints
@@ -165,47 +148,19 @@ async def create_user(request: UserCreateRequest):
         user_id = user_db.create_user(
             username=request.username,
             email=request.email,
-            password=request.password,
+            firebase_uid=request.firebase_uid,
             interests=request.interests
         )
-        
-        # Create JWT token
-        token = create_jwt_token(user_id)
         
         return {
             "message": "User created successfully",
             "user_id": user_id,
-            "token": token
+            "firebase_uid": request.firebase_uid
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error creating user: {str(e)}")
 
-@app.post("/users/login", response_model=Dict[str, Any])
-async def login_user(request: LoginRequest):
-    """Login user and return JWT token"""
-    try:
-        user = user_db.get_user(email=request.email)
-        if not user:
-            raise HTTPException(status_code=401, detail="Invalid email or password")
-        
-        # Verify password
-        import hashlib
-        password_hash = hashlib.sha256(request.password.encode()).hexdigest()
-        if user.password_hash != password_hash:
-            raise HTTPException(status_code=401, detail="Invalid email or password")
-        
-        # Create JWT token
-        token = create_jwt_token(user.user_id)
-        
-        return {
-            "message": "Login successful",
-            "user_id": user.user_id,
-            "token": token
-        }
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error during login: {str(e)}")
+# Login is handled by Firebase Auth - no separate login endpoint needed
 
 @app.get("/users/me", response_model=UserResponse)
 async def get_current_user_profile(user_id: str = Depends(get_current_user)):
