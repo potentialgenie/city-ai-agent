@@ -1,0 +1,510 @@
+{
+	"info": {
+		"_postman_id": "user-management-api-collection",
+		"name": "User Management API Collection",
+		"description": "Complete API collection for User Management System with event conflict detection",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+		"_exporter_id": "user-management-api"
+	},
+	"item": [
+		{
+			"name": "Health Check",
+			"request": {
+				"method": "GET",
+				"header": [],
+				"url": {
+					"raw": "{{base_url}}/health",
+					"host": [
+						"{{base_url}}"
+					],
+					"path": [
+						"health"
+					]
+				},
+				"description": "Check if the API is running"
+			},
+			"response": []
+		},
+		{
+			"name": "User Management",
+			"item": [
+				{
+					"name": "Create User",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"username\": \"testuser\",\n  \"email\": \"test@example.com\",\n  \"password\": \"password123\",\n  \"interests\": [\"music\", \"bangalore_news\", \"traffic\"]\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/users",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"users"
+							]
+						},
+						"description": "Create a new user account"
+					},
+					"response": []
+				},
+				{
+					"name": "Login User",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"email\": \"test@example.com\",\n  \"password\": \"password123\"\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/users/login",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"users",
+								"login"
+							]
+						},
+						"description": "Authenticate user and get JWT token"
+					},
+					"response": []
+				},
+				{
+					"name": "Get User Profile",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{auth_token}}"
+							}
+						],
+						"url": {
+							"raw": "{{base_url}}/users/me",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"users",
+								"me"
+							]
+						},
+						"description": "Get current user's profile information"
+					},
+					"response": []
+				},
+				{
+					"name": "Update User Profile",
+					"request": {
+						"method": "PUT",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "Bearer {{auth_token}}"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"interests\": [\"music\", \"bangalore_news\", \"traffic\", \"business\"],\n  \"home_location\": {\n    \"name\": \"Koramangala\",\n    \"latitude\": 12.9352,\n    \"longitude\": 77.6245,\n    \"address\": \"Koramangala, Bangalore\"\n  },\n  \"work_location\": {\n    \"name\": \"Electronic City\",\n    \"latitude\": 12.8458,\n    \"longitude\": 77.6658,\n    \"address\": \"Electronic City, Bangalore\"\n  }\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/users/me",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"users",
+								"me"
+							]
+						},
+						"description": "Update current user's profile information"
+					},
+					"response": []
+				},
+				{
+					"name": "Delete User Account",
+					"request": {
+						"method": "DELETE",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{auth_token}}"
+							}
+						],
+						"url": {
+							"raw": "{{base_url}}/users/me",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"users",
+								"me"
+							]
+						},
+						"description": "Delete current user account and all associated data"
+					},
+					"response": []
+				}
+			],
+			"description": "User account management endpoints"
+		},
+		{
+			"name": "User Events",
+			"item": [
+				{
+					"name": "Create User Event",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "Bearer {{auth_token}}"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"title\": \"Team Meeting\",\n  \"description\": \"Weekly team standup meeting\",\n  \"event_type\": \"meeting\",\n  \"start_time\": \"2025-07-27T10:00:00\",\n  \"end_time\": \"2025-07-27T11:00:00\",\n  \"source_location\": {\n    \"name\": \"Home\",\n    \"latitude\": 12.9352,\n    \"longitude\": 77.6245,\n    \"address\": \"Koramangala, Bangalore\"\n  },\n  \"destination_location\": {\n    \"name\": \"Office\",\n    \"latitude\": 12.8458,\n    \"longitude\": 77.6658,\n    \"address\": \"Electronic City, Bangalore\"\n  },\n  \"is_recurring\": true,\n  \"recurrence_pattern\": \"weekly\"\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/users/me/events",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"users",
+								"me",
+								"events"
+							]
+						},
+						"description": "Create a new user event"
+					},
+					"response": []
+				},
+				{
+					"name": "Get User Events",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{auth_token}}"
+							}
+						],
+						"url": {
+							"raw": "{{base_url}}/users/me/events",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"users",
+								"me",
+								"events"
+							]
+						},
+						"description": "Get all user events"
+					},
+					"response": []
+				},
+				{
+					"name": "Get User Events with Date Filter",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{auth_token}}"
+							}
+						],
+						"url": {
+							"raw": "{{base_url}}/users/me/events?start_date=2025-07-27&end_date=2025-07-28",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"users",
+								"me",
+								"events"
+							],
+							"query": [
+								{
+									"key": "start_date",
+									"value": "2025-07-27"
+								},
+								{
+									"key": "end_date",
+									"value": "2025-07-28"
+								}
+							]
+						},
+						"description": "Get user events within date range"
+					},
+					"response": []
+				},
+				{
+					"name": "Get Specific User Event",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{auth_token}}"
+							}
+						],
+						"url": {
+							"raw": "{{base_url}}/users/me/events/{{event_id}}",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"users",
+								"me",
+								"events",
+								"{{event_id}}"
+							]
+						},
+						"description": "Get a specific user event by ID"
+					},
+					"response": []
+				},
+				{
+					"name": "Update User Event",
+					"request": {
+						"method": "PUT",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "Bearer {{auth_token}}"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"title\": \"Updated Team Meeting\",\n  \"description\": \"Updated weekly team standup meeting\"\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/users/me/events/{{event_id}}",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"users",
+								"me",
+								"events",
+								"{{event_id}}"
+							]
+						},
+						"description": "Update a specific user event"
+					},
+					"response": []
+				},
+				{
+					"name": "Delete User Event",
+					"request": {
+						"method": "DELETE",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{auth_token}}"
+							}
+						],
+						"url": {
+							"raw": "{{base_url}}/users/me/events/{{event_id}}",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"users",
+								"me",
+								"events",
+								"{{event_id}}"
+							]
+						},
+						"description": "Delete a specific user event"
+					},
+					"response": []
+				}
+			],
+			"description": "User event management endpoints"
+		},
+		{
+			"name": "Fetched Events",
+			"item": [
+				{
+					"name": "Get All Fetched Events",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{base_url}}/events/fetched",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"events",
+								"fetched"
+							]
+						},
+						"description": "Get all events fetched from external sources"
+					},
+					"response": []
+				},
+				{
+					"name": "Get Fetched Events by Category",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{base_url}}/events/fetched?category=events",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"events",
+								"fetched"
+							],
+							"query": [
+								{
+									"key": "category",
+									"value": "events"
+								}
+							]
+						},
+						"description": "Get fetched events filtered by category"
+					},
+					"response": []
+				},
+				{
+					"name": "Get Fetched Events by Date Range",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{base_url}}/events/fetched?start_date=2025-07-27&end_date=2025-07-28",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"events",
+								"fetched"
+							],
+							"query": [
+								{
+									"key": "start_date",
+									"value": "2025-07-27"
+								},
+								{
+									"key": "end_date",
+									"value": "2025-07-28"
+								}
+							]
+						},
+						"description": "Get fetched events within date range"
+					},
+					"response": []
+				}
+			],
+			"description": "Events fetched from external sources (Agent-3 service)"
+		},
+		{
+			"name": "Conflict Detection",
+			"item": [
+				{
+					"name": "Detect Conflicts",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "Bearer {{auth_token}}"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"date\": \"2025-07-27\"\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/users/me/conflicts",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"users",
+								"me",
+								"conflicts"
+							]
+						},
+						"description": "Detect conflicts between user events and fetched events"
+					},
+					"response": []
+				}
+			],
+			"description": "Conflict detection between user events and city events"
+		}
+	],
+	"event": [
+		{
+			"listen": "prerequest",
+			"script": {
+				"type": "text/javascript",
+				"exec": [
+					""
+				]
+			}
+		},
+		{
+			"listen": "test",
+			"script": {
+				"type": "text/javascript",
+				"exec": [
+					""
+				]
+			}
+		}
+	],
+	"variable": [
+		{
+			"key": "base_url",
+			"value": "http://localhost:8002",
+			"type": "string"
+		},
+		{
+			"key": "auth_token",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "event_id",
+			"value": "",
+			"type": "string"
+		}
+	]
+} 

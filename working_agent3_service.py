@@ -173,36 +173,32 @@ class WorkingAIService:
             logger.error(f"Error in AI analysis: {e}")
             return self._fallback_analysis(article)
     
-    async def analyze_articles_batch(self, articles: List[NewsArticle], batch_size: int = 10) -> List[Dict]:
-        """Analyze multiple articles in batches using a single API call per batch"""
+    async def analyze_articles_batch(self, articles: List[NewsArticle], batch_size: int = 3) -> List[Dict]:
+        """Analyze multiple articles individually to avoid JSON truncation"""
         if not articles:
             return []
         
+        logger.info(f"Processing {len(articles)} articles individually to avoid JSON truncation")
         results = []
         
-        # Process articles in batches
-        for i in range(0, len(articles), batch_size):
-            batch = articles[i:i + batch_size]
+        # Process articles individually for reliability
+        for i, article in enumerate(articles):
             try:
                 if self.gemini_model:
-                    batch_analyses = await self._analyze_batch_with_gemini(batch)
-                elif self.vertex_gemini:
-                    batch_analyses = await self._analyze_batch_with_vertex(batch)
+                    # Use individual analysis instead of batch
+                    analysis = await self.analyze_article_with_gemini(article)
                 else:
-                    # Fallback to individual rule-based analysis
-                    batch_analyses = [self._fallback_analysis(article) for article in batch]
+                    analysis = self._fallback_analysis(article)
                 
-                results.extend(batch_analyses)
+                results.append(analysis)
                 
-                # Add delay between batches to respect rate limits
-                if i + batch_size < len(articles):
-                    await asyncio.sleep(2)  # 2 second delay between batches
+                # Add small delay between requests to respect rate limits
+                if i < len(articles) - 1:
+                    await asyncio.sleep(1)  # 1 second delay between articles
                     
             except Exception as e:
-                logger.error(f"Error in batch analysis: {e}")
-                # Fallback to individual analysis for this batch
-                for article in batch:
-                    results.append(self._fallback_analysis(article))
+                logger.error(f"Error processing article {i+1}: {e}")
+                results.append(self._fallback_analysis(article))
         
         return results
     
@@ -285,36 +281,28 @@ class WorkingAIService:
                 """
             
             prompt = f"""
-            Analyze the following {len(articles)} news articles and provide a comprehensive analysis for each one in JSON format.
+            Analyze {len(articles)} news articles. Return JSON format:
 
             {articles_text}
 
-            Please provide the analysis for each article in the following JSON format:
+            Return exactly this JSON structure:
             {{
                 "articles": [
                     {{
                         "article_index": 1,
-                        "category": "one of: traffic, weather, events, bangalore_news, health, crime, education, business, general",
-                        "sentiment": "a float between 0.0 (very negative) and 1.0 (very positive)",
-                        "credibility_score": "a float between 0.0 (low credibility) and 1.0 (high credibility)",
-                        "bangalore_locations": ["list of bangalore locations mentioned, if any"],
-                        "future_event": "true if article mentions future events, false otherwise",
-                        "summary": "a concise 2-3 sentence summary of the article",
-                        "key_topics": ["list of 3-5 key topics or themes"],
-                        "urgency_level": "one of: low, medium, high"
-                    }},
-                    // ... repeat for each article
+                        "category": "traffic|weather|events|bangalore_news|health|crime|education|business|general",
+                        "sentiment": 0.0-1.0,
+                        "credibility_score": 0.0-1.0,
+                        "bangalore_locations": ["locations"],
+                        "future_event": true/false,
+                        "summary": "2-3 sentence summary",
+                        "key_topics": ["topic1", "topic2", "topic3"],
+                        "urgency_level": "low|medium|high"
+                    }}
                 ]
             }}
 
-            Focus on:
-            1. Bangalore-specific content and locations
-            2. Future events and scheduled activities
-            3. Traffic, weather, and local news
-            4. Credibility based on source and content quality
-            5. Sentiment analysis of the content
-
-            Ensure you analyze ALL {len(articles)} articles and return exactly {len(articles)} analysis objects.
+            Focus on Bangalore content, future events, and local news.
             """
             
             response = self.gemini_model.generate_content(prompt)
@@ -329,8 +317,20 @@ class WorkingAIService:
                         batch_result = json.loads(json_str)
                     except Exception as e:
                         logger.error(f"Malformed JSON from Gemini: {e}\nRaw: {json_str[:500]}...")
-                        # Fallback to individual analysis
-                        return [self._fallback_analysis(article) for article in articles]
+                        # Try to fix common JSON issues
+                        try:
+                            # Try to complete truncated JSON
+                            if json_str.count('{') > json_str.count('}'):
+                                # Missing closing braces
+                                missing_braces = json_str.count('{') - json_str.count('}')
+                                json_str += '}' * missing_braces
+                                batch_result = json.loads(json_str)
+                                logger.info("Successfully fixed truncated JSON")
+                            else:
+                                raise e
+                        except:
+                            # Fallback to individual analysis
+                            return [self._fallback_analysis(article) for article in articles]
                     # Extract individual article analyses
                     analyses = []
                     if 'articles' in batch_result:
@@ -1424,7 +1424,7 @@ class WorkingAutonomousAgent3Service:
             logger.info(f"Processing {len(valid_articles)} articles with batch AI analysis...")
             
             # Use batch analysis instead of individual calls
-            batch_analyses = await self.ai_service.analyze_articles_batch(valid_articles, batch_size=10)
+            batch_analyses = await self.ai_service.analyze_articles_batch(valid_articles, batch_size=3)
             
             # Apply AI analysis to articles
             processed_articles = []
