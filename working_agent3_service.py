@@ -117,7 +117,7 @@ class WorkingAIService:
             # Initialize Gemini API
             if self.gemini_api_key and self.gemini_api_key != 'test_key':
                 genai.configure(api_key=self.gemini_api_key)
-                self.gemini_model = genai.GenerativeModel('gemini-1.5-pro')
+                self.gemini_model = genai.GenerativeModel('gemini-2.0-flash-exp')
                 logger.info("Gemini API initialized successfully")
             else:
                 self.gemini_model = None
@@ -136,7 +136,7 @@ class WorkingAIService:
                     )
                     
                     # Initialize models
-                    self.vertex_gemini = GenerativeModel("gemini-1.5-pro")
+                    self.vertex_gemini = GenerativeModel("gemini-2.0-flash-exp")
                     self.embedding_model_vertex = TextEmbeddingModel.from_pretrained("text-embedding-004")
                     logger.info("Vertex AI initialized successfully")
                 except Exception as e:
@@ -154,7 +154,7 @@ class WorkingAIService:
             self.embedding_model_vertex = None
         
     async def analyze_article_with_gemini(self, article: NewsArticle) -> Dict:
-        """Analyze article with Google LLM"""
+        """Analyze article with Google LLM (single article)"""
         try:
             # Prepare article text for analysis
             article_text = f"Title: {article.title}\n\nContent: {article.content}\n\nSource: {article.source}\n\nURL: {article.url}"
@@ -172,6 +172,39 @@ class WorkingAIService:
         except Exception as e:
             logger.error(f"Error in AI analysis: {e}")
             return self._fallback_analysis(article)
+    
+    async def analyze_articles_batch(self, articles: List[NewsArticle], batch_size: int = 10) -> List[Dict]:
+        """Analyze multiple articles in batches using a single API call per batch"""
+        if not articles:
+            return []
+        
+        results = []
+        
+        # Process articles in batches
+        for i in range(0, len(articles), batch_size):
+            batch = articles[i:i + batch_size]
+            try:
+                if self.gemini_model:
+                    batch_analyses = await self._analyze_batch_with_gemini(batch)
+                elif self.vertex_gemini:
+                    batch_analyses = await self._analyze_batch_with_vertex(batch)
+                else:
+                    # Fallback to individual rule-based analysis
+                    batch_analyses = [self._fallback_analysis(article) for article in batch]
+                
+                results.extend(batch_analyses)
+                
+                # Add delay between batches to respect rate limits
+                if i + batch_size < len(articles):
+                    await asyncio.sleep(2)  # 2 second delay between batches
+                    
+            except Exception as e:
+                logger.error(f"Error in batch analysis: {e}")
+                # Fallback to individual analysis for this batch
+                for article in batch:
+                    results.append(self._fallback_analysis(article))
+        
+        return results
     
     async def _analyze_with_gemini(self, article_text: str) -> Dict:
         """Analyze article using Gemini API"""
@@ -235,6 +268,104 @@ class WorkingAIService:
             logger.error(f"Error in Gemini analysis: {e}")
             return self._fallback_analysis(NewsArticle("", "", "", "", datetime.now()))
     
+    async def _analyze_batch_with_gemini(self, articles: List[NewsArticle]) -> List[Dict]:
+        """Analyze multiple articles in a single Gemini API call"""
+        import re
+        try:
+            # Prepare batch text
+            articles_text = ""
+            for i, article in enumerate(articles, 1):
+                articles_text += f"""
+                ARTICLE {i}:
+                Title: {article.title}
+                Content: {article.content}
+                Source: {article.source}
+                URL: {article.url}
+                ---
+                """
+            
+            prompt = f"""
+            Analyze the following {len(articles)} news articles and provide a comprehensive analysis for each one in JSON format.
+
+            {articles_text}
+
+            Please provide the analysis for each article in the following JSON format:
+            {{
+                "articles": [
+                    {{
+                        "article_index": 1,
+                        "category": "one of: traffic, weather, events, bangalore_news, health, crime, education, business, general",
+                        "sentiment": "a float between 0.0 (very negative) and 1.0 (very positive)",
+                        "credibility_score": "a float between 0.0 (low credibility) and 1.0 (high credibility)",
+                        "bangalore_locations": ["list of bangalore locations mentioned, if any"],
+                        "future_event": "true if article mentions future events, false otherwise",
+                        "summary": "a concise 2-3 sentence summary of the article",
+                        "key_topics": ["list of 3-5 key topics or themes"],
+                        "urgency_level": "one of: low, medium, high"
+                    }},
+                    // ... repeat for each article
+                ]
+            }}
+
+            Focus on:
+            1. Bangalore-specific content and locations
+            2. Future events and scheduled activities
+            3. Traffic, weather, and local news
+            4. Credibility based on source and content quality
+            5. Sentiment analysis of the content
+
+            Ensure you analyze ALL {len(articles)} articles and return exactly {len(articles)} analysis objects.
+            """
+            
+            response = self.gemini_model.generate_content(prompt)
+            
+            if response.text:
+                # Use regex to extract the largest JSON block
+                matches = list(re.finditer(r'\{[\s\S]*\}', response.text))
+                if matches:
+                    # Pick the largest JSON block
+                    json_str = max((m.group(0) for m in matches), key=len)
+                    try:
+                        batch_result = json.loads(json_str)
+                    except Exception as e:
+                        logger.error(f"Malformed JSON from Gemini: {e}\nRaw: {json_str[:500]}...")
+                        # Fallback to individual analysis
+                        return [self._fallback_analysis(article) for article in articles]
+                    # Extract individual article analyses
+                    analyses = []
+                    if 'articles' in batch_result:
+                        for article_analysis in batch_result['articles']:
+                            # Convert string values to appropriate types
+                            if isinstance(article_analysis.get('sentiment'), str):
+                                try:
+                                    article_analysis['sentiment'] = float(article_analysis['sentiment'])
+                                except:
+                                    article_analysis['sentiment'] = 0.5
+                            if isinstance(article_analysis.get('credibility_score'), str):
+                                try:
+                                    article_analysis['credibility_score'] = float(article_analysis['credibility_score'])
+                                except:
+                                    article_analysis['credibility_score'] = 0.5
+                            if isinstance(article_analysis.get('future_event'), str):
+                                article_analysis['future_event'] = article_analysis['future_event'].lower() == 'true'
+                            # Remove article_index from the analysis
+                            if 'article_index' in article_analysis:
+                                del article_analysis['article_index']
+                            analyses.append(article_analysis)
+                    # If we don't have enough analyses, fill with fallbacks
+                    while len(analyses) < len(articles):
+                        analyses.append(self._fallback_analysis(articles[len(analyses)]))
+                    return analyses
+                else:
+                    logger.error(f"No JSON block found in Gemini response. Raw: {response.text[:500]}...")
+                    return [self._fallback_analysis(article) for article in articles]
+            # Fallback to individual analysis
+            return [self._fallback_analysis(article) for article in articles]
+        except Exception as e:
+            logger.error(f"Error in batch Gemini analysis: {e}")
+            # Fallback to individual analysis
+            return [self._fallback_analysis(article) for article in articles]
+    
     async def _analyze_with_vertex(self, article_text: str) -> Dict:
         """Analyze article using Vertex AI"""
         try:
@@ -289,6 +420,104 @@ class WorkingAIService:
         except Exception as e:
             logger.error(f"Error in Vertex AI analysis: {e}")
             return self._fallback_analysis(NewsArticle("", "", "", "", datetime.now()))
+    
+    async def _analyze_batch_with_vertex(self, articles: List[NewsArticle]) -> List[Dict]:
+        """Analyze multiple articles in a single Vertex AI call"""
+        try:
+            # Prepare batch text
+            articles_text = ""
+            for i, article in enumerate(articles, 1):
+                articles_text += f"""
+                ARTICLE {i}:
+                Title: {article.title}
+                Content: {article.content}
+                Source: {article.source}
+                URL: {article.url}
+                ---
+                """
+            
+            prompt = f"""
+            Analyze the following {len(articles)} news articles and provide a comprehensive analysis for each one in JSON format.
+
+            {articles_text}
+
+            Please provide the analysis for each article in the following JSON format:
+            {{
+                "articles": [
+                    {{
+                        "article_index": 1,
+                        "category": "one of: traffic, weather, events, bangalore_news, health, crime, education, business, general",
+                        "sentiment": "a float between 0.0 (very negative) and 1.0 (very positive)",
+                        "credibility_score": "a float between 0.0 (low credibility) and 1.0 (high credibility)",
+                        "bangalore_locations": ["list of bangalore locations mentioned, if any"],
+                        "future_event": "true if article mentions future events, false otherwise",
+                        "summary": "a concise 2-3 sentence summary of the article",
+                        "key_topics": ["list of 3-5 key topics or themes"],
+                        "urgency_level": "one of: low, medium, high"
+                    }},
+                    // ... repeat for each article
+                ]
+            }}
+
+            Focus on:
+            1. Bangalore-specific content and locations
+            2. Future events and scheduled activities
+            3. Traffic, weather, and local news
+            4. Credibility based on source and content quality
+            5. Sentiment analysis of the content
+
+            Ensure you analyze ALL {len(articles)} articles and return exactly {len(articles)} analysis objects.
+            """
+            
+            response = self.vertex_gemini.generate_content(prompt)
+            
+            if response.text:
+                # Extract JSON from response
+                json_start = response.text.find('{')
+                json_end = response.text.rfind('}') + 1
+                if json_start != -1 and json_end != 0:
+                    json_str = response.text[json_start:json_end]
+                    batch_result = json.loads(json_str)
+                    
+                    # Extract individual article analyses
+                    analyses = []
+                    if 'articles' in batch_result:
+                        for article_analysis in batch_result['articles']:
+                            # Convert string values to appropriate types
+                            if isinstance(article_analysis.get('sentiment'), str):
+                                try:
+                                    article_analysis['sentiment'] = float(article_analysis['sentiment'])
+                                except:
+                                    article_analysis['sentiment'] = 0.5
+                            
+                            if isinstance(article_analysis.get('credibility_score'), str):
+                                try:
+                                    article_analysis['credibility_score'] = float(article_analysis['credibility_score'])
+                                except:
+                                    article_analysis['credibility_score'] = 0.5
+                            
+                            if isinstance(article_analysis.get('future_event'), str):
+                                article_analysis['future_event'] = article_analysis['future_event'].lower() == 'true'
+                            
+                            # Remove article_index from the analysis
+                            if 'article_index' in article_analysis:
+                                del article_analysis['article_index']
+                            
+                            analyses.append(article_analysis)
+                    
+                    # If we don't have enough analyses, fill with fallbacks
+                    while len(analyses) < len(articles):
+                        analyses.append(self._fallback_analysis(articles[len(analyses)]))
+                    
+                    return analyses
+            
+            # Fallback to individual analysis
+            return [self._fallback_analysis(article) for article in articles]
+            
+        except Exception as e:
+            logger.error(f"Error in batch Vertex AI analysis: {e}")
+            # Fallback to individual analysis
+            return [self._fallback_analysis(article) for article in articles]
     
     def _fallback_analysis(self, article: NewsArticle) -> Dict:
         """Fallback analysis when Google LLM is not available"""
@@ -1060,7 +1289,7 @@ class WorkingAutonomousAgent3Service:
     
     def _run_scheduler(self):
         """Run the scheduler in a separate thread"""
-        schedule.every(5).minutes.do(lambda: asyncio.run(self._run_data_collection_job()))
+        schedule.every(10).minutes.do(lambda: asyncio.run(self._run_data_collection_job()))
         
         while not self.stop_event.is_set():
             schedule.run_pending()
@@ -1176,37 +1405,72 @@ class WorkingAutonomousAgent3Service:
             )
     
     async def _validate_and_process_articles(self, articles: List[NewsArticle]) -> List[NewsArticle]:
-        """Validate and process articles with AI analysis"""
+        """Validate and process articles with AI analysis using batch processing"""
         if not articles:
             return []
         
         # Basic validation
         valid_articles = [article for article in articles if self.validator.is_valid_article(article)]
         
-        # Process with AI
-        processed_articles = []
-        for article in valid_articles:
-            try:
-                # Calculate content hash
-                article.content_hash = self.validator.calculate_content_hash(article)
-                
-                # AI analysis
-                ai_analysis = await self.ai_service.analyze_article_with_gemini(article)
-                article.ai_analysis = ai_analysis
-                
-                # Update article with AI analysis
-                if ai_analysis:
-                    article.category = ai_analysis.get('category', article.category)
-                    article.sentiment = ai_analysis.get('sentiment', article.sentiment)
-                    article.credibility_score = ai_analysis.get('credibility_score', article.credibility_score)
-                
-                processed_articles.append(article)
-                
-            except Exception as e:
-                logger.error(f"Error processing article {article.title}: {e}")
-                processed_articles.append(article)
+        if not valid_articles:
+            return []
         
-        return processed_articles
+        # Calculate content hashes
+        for article in valid_articles:
+            article.content_hash = self.validator.calculate_content_hash(article)
+        
+        # Process with AI using batch analysis (much more efficient!)
+        try:
+            logger.info(f"Processing {len(valid_articles)} articles with batch AI analysis...")
+            
+            # Use batch analysis instead of individual calls
+            batch_analyses = await self.ai_service.analyze_articles_batch(valid_articles, batch_size=10)
+            
+            # Apply AI analysis to articles
+            processed_articles = []
+            for i, (article, ai_analysis) in enumerate(zip(valid_articles, batch_analyses)):
+                try:
+                    article.ai_analysis = ai_analysis
+                    
+                    # Update article with AI analysis
+                    if ai_analysis:
+                        article.category = ai_analysis.get('category', article.category)
+                        article.sentiment = ai_analysis.get('sentiment', article.sentiment)
+                        article.credibility_score = ai_analysis.get('credibility_score', article.credibility_score)
+                    
+                    processed_articles.append(article)
+                    
+                except Exception as e:
+                    logger.error(f"Error applying AI analysis to article {article.title}: {e}")
+                    processed_articles.append(article)
+            
+            logger.info(f"Successfully processed {len(processed_articles)} articles with batch AI analysis")
+            return processed_articles
+            
+        except Exception as e:
+            logger.error(f"Error in batch AI processing: {e}, falling back to individual processing")
+            
+            # Fallback to individual processing
+            processed_articles = []
+            for article in valid_articles:
+                try:
+                    # AI analysis
+                    ai_analysis = await self.ai_service.analyze_article_with_gemini(article)
+                    article.ai_analysis = ai_analysis
+                    
+                    # Update article with AI analysis
+                    if ai_analysis:
+                        article.category = ai_analysis.get('category', article.category)
+                        article.sentiment = ai_analysis.get('sentiment', article.sentiment)
+                        article.credibility_score = ai_analysis.get('credibility_score', article.credibility_score)
+                    
+                    processed_articles.append(article)
+                    
+                except Exception as e:
+                    logger.error(f"Error processing article {article.title}: {e}")
+                    processed_articles.append(article)
+            
+            return processed_articles
     
     def _update_run_stats(self, run_time: datetime, duration: float, status: str, 
                          collected: int, processed: int, stored: int, 

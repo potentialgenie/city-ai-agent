@@ -75,7 +75,7 @@ class GoogleAIService:
             # Initialize Gemini API
             if self.gemini_api_key:
                 genai.configure(api_key=self.gemini_api_key)
-                self.gemini_model = genai.GenerativeModel('gemini-1.5-pro')
+                self.gemini_model = genai.GenerativeModel('gemini-2.0-flash-exp')
                 logger.info("Gemini API initialized successfully")
             
             # Initialize Vertex AI (if credentials provided)
@@ -90,7 +90,7 @@ class GoogleAIService:
                 )
                 
                 # Initialize models
-                self.vertex_gemini = GenerativeModel("gemini-1.5-pro")
+                self.vertex_gemini = GenerativeModel("gemini-2.0-flash-exp")
                 self.embedding_model = TextEmbeddingModel.from_pretrained("text-embedding-004")
                 logger.info("Vertex AI initialized successfully")
                 
