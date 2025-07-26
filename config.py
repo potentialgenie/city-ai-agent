@@ -11,13 +11,12 @@ class Config:
     # Real API Keys (get from respective services)
     OPENWEATHER_API_KEY = os.getenv("OPENWEATHER_API_KEY", "your_openweather_api_key_here")  # openweathermap.org
     GOOGLE_MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY", "your_google_maps_api_key_here")  # Google Cloud Console
-    NEWS_API_KEY = os.getenv("NEWS_API_KEY", "your_news_api_key_here")  # newsapi.org
     X_API_KEY = os.getenv("X_API_KEY", "mock_x_key")  # Keep as mock for now
     
     # Real API Endpoints
     OPENWEATHER_BASE_URL = "https://api.openweathermap.org/data/2.5"
     GOOGLE_MAPS_BASE_URL = "https://maps.googleapis.com/maps/api"
-    NEWS_API_BASE_URL = "https://newsapi.org/v2"
+    GOOGLE_NEWS_BASE_URL = "https://news.google.com"
     
     # Vector Database Configuration
     VECTOR_DB_PATH = os.getenv("VECTOR_DB_PATH", "./data/vector_db")

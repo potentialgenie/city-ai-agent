@@ -125,6 +125,7 @@ Current query: {input}
             
             # Step 1: Analyze the query
             analysis = self.query_router.analyze_query(user_input)
+            print(f"Complete Analysis ... \n {analysis}")
             print(f"📊 Analysis: {analysis['query_type']} | Location: {analysis.get('location')} | Intent: {analysis['query_intent']}")
             
             # Step 2: Route based on query type
@@ -224,21 +225,76 @@ Please provide a helpful response based on this information."""
                 print(f"🔄 LLM fallback response provided")
                 return response
             
-            # Execute enhanced ReAct agent
-            result = self.react_executor.invoke({
-                "input": enhanced_query,
-                "chat_history": self.memory.chat_memory.messages[-5:]  # Recent context
-            })
-            
-            response = result.get("output", "I couldn't process your request.")
-            print(f"🔧 ReAct agent completed with tools")
-            
-            return response
+            # Execute enhanced ReAct agent with error handling
+            try:
+                result = self.react_executor.invoke({
+                    "input": enhanced_query,
+                    "chat_history": self.memory.chat_memory.messages[-5:]  # Recent context
+                })
+                
+                response = result.get("output", "I couldn't process your request.")
+                
+                # Validate response format
+                if self._is_valid_response(response):
+                    print(f"🔧 ReAct agent completed with tools")
+                    return response
+                else:
+                    # Try to extract meaningful response from malformed output
+                    cleaned_response = self._clean_response(response)
+                    print(f"🔧 ReAct agent completed, cleaned malformed response")
+                    return cleaned_response
+                    
+            except Exception as agent_error:
+                print(f"❌ Agent execution error: {agent_error}")
+                # Fallback to simple response
+                return f"I apologize, but I couldn't find specific information about '{user_input}'. Please try rephrasing your question or ask about a different topic."
             
         except Exception as e:
             print(f"❌ Error in data query: {e}")
             # Fallback to simple response
             return f"I understand you're asking about {analysis.get('location', 'Bangalore')}. Let me help you with that, though I'm having some technical difficulties at the moment."
+    
+    def _is_valid_response(self, response: str) -> bool:
+        """Check if response follows proper format"""
+        # Check if response contains proper structure
+        has_final_answer = "Final Answer:" in response
+        has_thought = "Thought:" in response
+        
+        # If it has both Thought and Final Answer, it's likely valid
+        if has_thought and has_final_answer:
+            return True
+        
+        # If it's a simple conversational response without tools, that's also valid
+        if not has_thought and len(response) < 200:
+            return True
+            
+        return False
+    
+    def _clean_response(self, response: str) -> str:
+        """Clean malformed response and extract meaningful content"""
+        try:
+            # Try to extract Final Answer
+            if "Final Answer:" in response:
+                final_answer = response.split("Final Answer:")[-1].strip()
+                return final_answer
+            
+            # Try to extract the last meaningful part
+            lines = response.split('\n')
+            meaningful_lines = []
+            
+            for line in lines:
+                line = line.strip()
+                if line and not line.startswith(('Thought:', 'Action:', 'Action Input:', 'Observation:')):
+                    meaningful_lines.append(line)
+            
+            if meaningful_lines:
+                return ' '.join(meaningful_lines[-3:])  # Last 3 meaningful lines
+            
+            # Fallback
+            return "I couldn't find specific information about your query. Please try rephrasing your question."
+            
+        except Exception:
+            return "I apologize, but I couldn't process your request properly. Please try again."
     
     def _create_enhanced_react_agent(self, context_text: str):
         """Create ReAct agent with location context text"""
@@ -256,20 +312,82 @@ CONTEXT USAGE STRATEGY:
    - You need real-time data (current weather, live traffic)
    - User specifically asks for latest information
 
+TOOL CHAINING STRATEGY:
+- If you search social media and find no results, immediately try the news tool (search_news) for the same query.
+- If you search news and find no results, try social media.
+- For weather queries, if the weather tool fails due to an unrecognized or invalid location, use the maps tool (get_location_info) to get coordinates for the location, then retry the weather tool using those coordinates (with get_weather_by_coordinates).
+- Only say "no information found" if all relevant tools return no results.
+
+LOCATION-BASED QUERY HANDLING:
+- When user asks for news "near" or "around" a location (e.g., "news near BIEC", "news around Koramangala"), search for news about the broader area or region, not the exact location name.
+- For example:
+  * "news near BIEC" → search for master area, via calling maps api to get the whole address and checkout the master address
+  * and if master is Bangalore/bengaluru for a given address, just give results by querying for input itself, 
+  
+
+Examples:
+
+Example 1 (news fallback):
+Question: Shruthi R Pai latest news
+Thought: Search social media first.
+Action: search_social_media
+Action Input: Shruthi R Pai
+Observation: No results found.
+Thought: Try news sources.
+Action: search_news
+Action Input: Shruthi R Pai
+Observation: No news articles found.
+Final Answer: I am sorry, I couldn't find any specific news about Shruthi R Pai.
+
+Example 2 (weather fallback):
+Question: What's the weather in Koramanagla?
+Thought: Get weather for Koramanagla.
+Action: get_weather
+Action Input: Koramanagla
+Observation: Error: location not found.
+Thought: Get coordinates using maps tool.
+Action: get_location_info
+Action Input: Koramanagla
+Observation: Coordinates found: 12.9279,77.6271
+Thought: Get weather using coordinates.
+Action: get_weather_by_coordinates
+Action Input: 12.9279,77.6271
+Observation: Weather data found.
+Final Answer: The current weather in Koramangala is ...
+
+Example 3 (location-based news):
+Question: News near BIEC
+Thought: Search for BIEC area news.
+Action: search_news
+Action Input: Bangalore International Exhibition Centre
+Observation: No results found.
+Thought: Try broader area search.
+Action: search_news
+Action Input: Bangalore events exhibitions
+Observation: Found articles about events in Bangalore.
+Final Answer: Here are some recent news articles about events and exhibitions in Bangalore...
+
 AVAILABLE CONTEXT:
 {context_text}
 
 Available tools: {{tools}}
 Tool names: {{tool_names}}
 
-Use this format:
-Thought: Let me think about what information I need
-Action: tool_name (only if context is insufficient)
-Action Input: input_data
-Observation: tool_result
+CRITICAL: You MUST follow this EXACT format for every response:
+
+Question: {{input}}
+Thought: I need to think about what information is required
+Action: tool_name
+Action Input: input_for_tool
+Observation: result_from_tool
+... (repeat Thought/Action/Action Input/Observation as needed)
+Thought: I now have enough information to answer
 Final Answer: comprehensive_response
 
-If context answers the query sufficiently, go directly to Final Answer.
+If context answers the query sufficiently, use this format:
+Question: {{input}}
+Thought: The context provides sufficient information
+Final Answer: response_based_on_context
 
 Current query: {{input}}
 {{agent_scratchpad}}"""
@@ -289,14 +407,15 @@ Current query: {{input}}
                 prompt=prompt_template
             )
             
-            # Create executor
+            # Create executor with better error handling
             self.react_executor = AgentExecutor(
                 agent=self.react_agent,
                 tools=AGENT_1_TOOLS,
                 verbose=True,
                 handle_parsing_errors=True,
                 max_iterations=6,  # Increased from 3 to allow complex multi-step queries
-                return_intermediate_steps=False
+                return_intermediate_steps=False,
+                early_stopping_method="generate"
             )
             
         except Exception as e:
@@ -318,16 +437,16 @@ You have access to tools to help answer questions about weather, traffic, locati
 Available tools: {tools}
 Tool names: {tool_names}
 
-Use the following format:
+CRITICAL: You MUST follow this EXACT format for every response:
 
-Question: the input question you must answer
-Thought: you should always think about what to do
-Action: the action to take, should be one of [{tool_names}]
-Action Input: the input to the action
-Observation: the result of the action
-... (this Thought/Action/Action Input/Observation can repeat N times)
-Thought: I now know the final answer
-Final Answer: the final answer to the original input question
+Question: {input}
+Thought: I need to think about what information is required
+Action: tool_name
+Action Input: input_for_tool
+Observation: result_from_tool
+... (repeat Thought/Action/Action Input/Observation as needed)
+Thought: I now have enough information to answer
+Final Answer: comprehensive_response
 
 Begin!
 

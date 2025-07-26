@@ -54,6 +54,31 @@ class WeatherAlertsTool(BaseTool):
         except Exception as e:
             return f"Error getting weather alerts: {str(e)}"
 
+class WeatherByCoordinatesTool(BaseTool):
+    name = "get_weather_by_coordinates"
+    description = "Get current weather information using coordinates. Input should be comma-separated coordinates (e.g., '12.9716,77.5946')."
+    args_schema = SingleInput
+    
+    def _run(self, input: str) -> str:
+        try:
+            coords_input = input.strip()
+            if not coords_input:
+                return "Please provide coordinates in format 'lat,lng' (e.g., '12.9716,77.5946')"
+            
+            # Parse comma-separated coordinates
+            try:
+                lat_str, lng_str = coords_input.split(',', 1)
+                lat = float(lat_str.strip())
+                lng = float(lng_str.strip())
+            except ValueError:
+                return "Invalid coordinates format. Please use 'lat,lng' format (e.g., '12.9716,77.5946')"
+            
+            # Get weather using coordinates
+            weather_data = weather_api.get_current_weather_by_coordinates(lat, lng)
+            return json.dumps(weather_data, indent=2)
+        except Exception as e:
+            return f"Error getting weather by coordinates: {str(e)}"
+
 # Maps Tools
 class LocationTool(BaseTool):
     name = "get_location_info"
@@ -286,6 +311,7 @@ class SocialMediaVerificationTool(BaseTool):
 AGENT_1_TOOLS = [
     WeatherTool(),
     WeatherAlertsTool(),
+    WeatherByCoordinatesTool(),
     LocationTool(),
     TrafficTool(),
     NearbyPlacesTool(),
@@ -293,7 +319,8 @@ AGENT_1_TOOLS = [
     TrendingTopicsTool(),
     CivicIssesTool(),
     VectorSearchTool(),
-    VectorStatsTool()
+    VectorStatsTool(),
+    NewsSearchTool()
 ]
 
 AGENT_2_TOOLS = [
