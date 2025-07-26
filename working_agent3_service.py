@@ -52,6 +52,9 @@ from vertexai.generative_models import GenerativeModel, Part, FinishReason
 from vertexai.language_models import TextEmbeddingModel
 from bs4 import BeautifulSoup
 
+# Import sentiment analyzer
+from agents.sentiment_analyzer import LLMSentimentAnalyzer
+
 # Configure logging
 logging.basicConfig(
     level=logging.INFO,
@@ -80,6 +83,7 @@ class NewsArticle:
     credibility_score: float = 0.5
     ai_analysis: Optional[Dict] = None
     fact_check_score: Optional[float] = None
+    sentiment_analysis: Optional[Dict] = None  # Comprehensive sentiment analysis
 
 @dataclass
 class ServiceStats:
@@ -97,6 +101,9 @@ class ServiceStats:
     is_running: bool = False
     bangalore_articles: int = 0
     future_events: int = 0
+    positive_sentiment_articles: int = 0
+    negative_sentiment_articles: int = 0
+    neutral_sentiment_articles: int = 0
 
 class WorkingAIService:
     """Working AI service for Agent-3 with Google LLM integration"""
@@ -117,7 +124,7 @@ class WorkingAIService:
             # Initialize Gemini API
             if self.gemini_api_key and self.gemini_api_key != 'test_key':
                 genai.configure(api_key=self.gemini_api_key)
-                self.gemini_model = genai.GenerativeModel('gemini-2.0-flash-exp')
+                self.gemini_model = genai.GenerativeModel('gemini-1.5-flash')
                 logger.info("Gemini API initialized successfully")
             else:
                 self.gemini_model = None
@@ -136,7 +143,7 @@ class WorkingAIService:
                     )
                     
                     # Initialize models
-                    self.vertex_gemini = GenerativeModel("gemini-2.0-flash-exp")
+                    self.vertex_gemini = GenerativeModel("gemini-1.5-flash")
                     self.embedding_model_vertex = TextEmbeddingModel.from_pretrained("text-embedding-004")
                     logger.info("Vertex AI initialized successfully")
                 except Exception as e:
@@ -153,6 +160,33 @@ class WorkingAIService:
             self.vertex_gemini = None
             self.embedding_model_vertex = None
         
+        # Initialize sentiment analyzer
+        self._init_sentiment_analyzer()
+        
+    def _init_sentiment_analyzer(self):
+        """Initialize the sentiment analyzer with LLM"""
+        try:
+            # Create a mock LLM agent that wraps our existing Gemini model
+            class MockLLMAgent:
+                def __init__(self, gemini_model):
+                    self.gemini_model = gemini_model
+                
+                def invoke(self, input_dict):
+                    if self.gemini_model:
+                        response = self.gemini_model.generate_content(input_dict["input"])
+                        return {"output": response.text}
+                    else:
+                        return {"output": "Neutral sentiment analysis"}
+            
+            # Initialize sentiment analyzer with our Gemini model
+            self.sentiment_analyzer = LLMSentimentAnalyzer(
+                llm_agent=MockLLMAgent(self.gemini_model)
+            )
+            logger.info("Sentiment analyzer initialized successfully")
+        except Exception as e:
+            logger.error(f"Error initializing sentiment analyzer: {e}")
+            self.sentiment_analyzer = None
+        
     async def analyze_article_with_gemini(self, article: NewsArticle) -> Dict:
         """Analyze article with Google LLM (single article)"""
         try:
@@ -167,6 +201,10 @@ class WorkingAIService:
             else:
                 # Fallback to rule-based analysis
                 analysis = self._fallback_analysis(article)
+            
+            # Perform sentiment analysis
+            sentiment_analysis = await self._perform_sentiment_analysis(article)
+            analysis['sentiment_analysis'] = sentiment_analysis
             
             return analysis
         except Exception as e:
@@ -203,7 +241,7 @@ class WorkingAIService:
         return results
     
     async def _analyze_with_gemini(self, article_text: str) -> Dict:
-        """Analyze article using Gemini API"""
+        """Analyze article using Gemini API with rate limit handling"""
         try:
             prompt = f"""
             Analyze the following news article and provide a comprehensive analysis in JSON format:
@@ -230,7 +268,21 @@ class WorkingAIService:
             5. Sentiment analysis of the content
             """
             
-            response = self.gemini_model.generate_content(prompt)
+            # Add timeout and rate limit handling
+            try:
+                response = await asyncio.wait_for(
+                    asyncio.to_thread(self.gemini_model.generate_content, prompt),
+                    timeout=30.0  # 30 second timeout
+                )
+            except asyncio.TimeoutError:
+                logger.warning("Gemini API request timed out, using fallback analysis")
+                return self._fallback_analysis(NewsArticle("", "", "", "", datetime.now()))
+            except Exception as api_error:
+                if "429" in str(api_error) or "quota" in str(api_error).lower():
+                    logger.warning("Gemini API rate limit reached, using fallback analysis")
+                    return self._fallback_analysis(NewsArticle("", "", "", "", datetime.now()))
+                else:
+                    raise api_error
             
             if response.text:
                 # Extract JSON from response
@@ -697,6 +749,75 @@ class WorkingAIService:
             return 'medium'
         else:
             return 'low'
+    
+    async def _perform_sentiment_analysis(self, article: NewsArticle) -> Dict[str, Any]:
+        """Perform comprehensive sentiment analysis on article with error handling"""
+        try:
+            if not self.sentiment_analyzer:
+                return self._create_fallback_sentiment_analysis(article)
+            
+            # Prepare text for sentiment analysis
+            text_for_analysis = f"Title: {article.title}\n\nContent: {article.content}"
+            
+            # Perform sentiment analysis with timeout protection
+            try:
+                sentiment_result = await asyncio.wait_for(
+                    asyncio.to_thread(self.sentiment_analyzer.analyze_sentiment_detailed, text_for_analysis),
+                    timeout=15.0  # 15 second timeout for sentiment analysis
+                )
+            except asyncio.TimeoutError:
+                logger.warning("Sentiment analysis timed out, using fallback")
+                return self._create_fallback_sentiment_analysis(article)
+            except Exception as e:
+                if "429" in str(e) or "quota" in str(e).lower():
+                    logger.warning("Sentiment analysis rate limit reached, using fallback")
+                    return self._create_fallback_sentiment_analysis(article)
+                else:
+                    raise e
+            
+            # Extract location context if available
+            location_context = self._extract_location_from_content(article.content)
+            
+            # Enrich analysis with article metadata
+            enriched_analysis = {
+                "sentiment": sentiment_result.get("sentiment", "neutral"),
+                "confidence": sentiment_result.get("confidence", 0.5),
+                "emotions": sentiment_result.get("emotions", {}),
+                "location_context": location_context,
+                "source": article.source,
+                "published_at": article.published_at.isoformat(),
+                "analysis_timestamp": datetime.now().isoformat()
+            }
+            
+            return enriched_analysis
+            
+        except Exception as e:
+            logger.error(f"Error in sentiment analysis: {e}")
+            return self._create_fallback_sentiment_analysis(article)
+    
+    def _extract_location_from_content(self, content: str) -> Optional[str]:
+        """Extract location context from content"""
+        bangalore_keywords = ['bangalore', 'bengaluru', 'karnataka', 'south india']
+        content_lower = content.lower()
+        
+        for keyword in bangalore_keywords:
+            if keyword in content_lower:
+                return "Bangalore"
+        
+        return None
+    
+    def _create_fallback_sentiment_analysis(self, article: NewsArticle) -> Dict[str, Any]:
+        """Create fallback sentiment analysis when LLM is not available"""
+        return {
+            "sentiment": "neutral",
+            "confidence": 0.5,
+            "emotions": {"neutral": 1.0},
+            "location_context": self._extract_location_from_content(article.content),
+            "source": article.source,
+            "published_at": article.published_at.isoformat(),
+            "analysis_timestamp": datetime.now().isoformat(),
+            "fallback": True
+        }
 
 class WorkingDataCollector:
     """Working data collector for Agent-3"""
@@ -1002,6 +1123,7 @@ class WorkingVectorDatabase:
                     content_hash TEXT UNIQUE,
                     credibility_score REAL DEFAULT 0.5,
                     ai_analysis TEXT,
+                    sentiment_analysis TEXT,
                     embedding_id INTEGER
                 )
             ''')
@@ -1082,13 +1204,14 @@ class WorkingVectorDatabase:
                     cursor.execute('''
                         INSERT INTO articles 
                         (title, content, url, source, published_at, category, 
-                         sentiment, content_hash, credibility_score, ai_analysis)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         sentiment, content_hash, credibility_score, ai_analysis, sentiment_analysis)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ''', (
                         article.title, article.content, article.url, article.source,
                         article.published_at.isoformat(), article.category, article.sentiment,
                         article.content_hash, article.credibility_score,
-                        json.dumps(article.ai_analysis) if article.ai_analysis else None
+                        json.dumps(article.ai_analysis) if article.ai_analysis else None,
+                        json.dumps(article.sentiment_analysis) if article.sentiment_analysis else None
                     ))
                     
                     article_id = cursor.lastrowid
@@ -1138,7 +1261,7 @@ class WorkingVectorDatabase:
                     article_id = self.article_ids[idx]
                     cursor.execute('''
                         SELECT title, content, url, source, published_at, category, 
-                               sentiment, ai_analysis
+                               sentiment, ai_analysis, sentiment_analysis
                         FROM articles 
                         WHERE id = ?
                     ''', (article_id,))
@@ -1154,6 +1277,7 @@ class WorkingVectorDatabase:
                             'category': row[5],
                             'sentiment': row[6],
                             'ai_analysis': json.loads(row[7]) if row[7] else None,
+                            'sentiment_analysis': json.loads(row[8]) if row[8] else None,
                             'similarity_score': float(distance)
                         })
                 
@@ -1199,6 +1323,140 @@ class WorkingVectorDatabase:
             return 0.0
         except:
             return 0.0
+    
+    def query_articles_by_sentiment(self, sentiment_type: str, limit: int = 10) -> List[Dict]:
+        """Direct SQLite query for articles by sentiment"""
+        try:
+            conn = sqlite3.connect(f'{self.db_path}/metadata.db')
+            cursor = conn.cursor()
+            
+            # Filter based on sentiment_analysis.sentiment string value
+            if sentiment_type.lower() == "positive":
+                where_clause = "json_extract(sentiment_analysis, '$.sentiment') = 'positive'"
+            elif sentiment_type.lower() == "negative":
+                where_clause = "json_extract(sentiment_analysis, '$.sentiment') = 'negative'"
+            elif sentiment_type.lower() == "neutral":
+                where_clause = "json_extract(sentiment_analysis, '$.sentiment') = 'neutral'"
+            else:
+                conn.close()
+                return []
+            
+            # Direct SQL query
+            query = f'''
+                SELECT id, title, content, url, source, published_at, category, 
+                       sentiment, ai_analysis, sentiment_analysis, credibility_score
+                FROM articles 
+                WHERE {where_clause}
+                ORDER BY published_at DESC
+                LIMIT ?
+            '''
+            
+            cursor.execute(query, (limit,))
+            rows = cursor.fetchall()
+            
+            results = []
+            for row in rows:
+                results.append({
+                    'id': row[0],
+                    'title': row[1],
+                    'content': row[2],
+                    'url': row[3],
+                    'source': row[4],
+                    'published_at': row[5],
+                    'category': row[6],
+                    'sentiment': row[7],
+                    'ai_analysis': json.loads(row[8]) if row[8] else None,
+                    'sentiment_analysis': json.loads(row[9]) if row[9] else None,
+                    'credibility_score': row[10]
+                })
+            
+            conn.close()
+            return results
+            
+        except Exception as e:
+            logger.error(f"Error querying articles by sentiment: {e}")
+            return []
+    
+    def query_articles_by_category(self, category: str, limit: int = 10) -> List[Dict]:
+        """Direct SQLite query for articles by category"""
+        try:
+            conn = sqlite3.connect(f'{self.db_path}/metadata.db')
+            cursor = conn.cursor()
+            
+            query = '''
+                SELECT id, title, content, url, source, published_at, category, 
+                       sentiment, ai_analysis, sentiment_analysis, credibility_score
+                FROM articles 
+                WHERE category = ?
+                ORDER BY published_at DESC
+                LIMIT ?
+            '''
+            
+            cursor.execute(query, (category, limit))
+            rows = cursor.fetchall()
+            
+            results = []
+            for row in rows:
+                results.append({
+                    'id': row[0],
+                    'title': row[1],
+                    'content': row[2],
+                    'url': row[3],
+                    'source': row[4],
+                    'published_at': row[5],
+                    'category': row[6],
+                    'sentiment': row[7],
+                    'ai_analysis': json.loads(row[8]) if row[8] else None,
+                    'sentiment_analysis': json.loads(row[9]) if row[9] else None,
+                    'credibility_score': row[10]
+                })
+            
+            conn.close()
+            return results
+            
+        except Exception as e:
+            logger.error(f"Error querying articles by category: {e}")
+            return []
+    
+    def get_all_articles(self, limit: int = 10, offset: int = 0) -> List[Dict]:
+        """Direct SQLite query for all articles with pagination"""
+        try:
+            conn = sqlite3.connect(f'{self.db_path}/metadata.db')
+            cursor = conn.cursor()
+            
+            query = '''
+                SELECT id, title, content, url, source, published_at, category, 
+                       sentiment, ai_analysis, sentiment_analysis, credibility_score
+                FROM articles 
+                ORDER BY published_at DESC
+                LIMIT ? OFFSET ?
+            '''
+            
+            cursor.execute(query, (limit, offset))
+            rows = cursor.fetchall()
+            
+            results = []
+            for row in rows:
+                results.append({
+                    'id': row[0],
+                    'title': row[1],
+                    'content': row[2],
+                    'url': row[3],
+                    'source': row[4],
+                    'published_at': row[5],
+                    'category': row[6],
+                    'sentiment': row[7],
+                    'ai_analysis': json.loads(row[8]) if row[8] else None,
+                    'sentiment_analysis': json.loads(row[9]) if row[9] else None,
+                    'credibility_score': row[10]
+                })
+            
+            conn.close()
+            return results
+            
+        except Exception as e:
+            logger.error(f"Error querying all articles: {e}")
+            return []
 
 class WorkingAutonomousAgent3Service:
     """Working autonomous service for Agent-3"""
@@ -1209,7 +1467,6 @@ class WorkingAutonomousAgent3Service:
             from config import Config
             self.config = {
                 'google_api_key': Config.GOOGLE_API_KEY,
-                'newsapi_key': Config.NEWS_API_KEY,
                 'google_project_id': Config.GCP_PROJECT_ID,
                 'google_location': 'us-central1',
                 'google_credentials_path': Config.GCP_CREDENTIALS_PATH
@@ -1218,7 +1475,6 @@ class WorkingAutonomousAgent3Service:
             # Fallback config if config.py is not available
             self.config = {
                 'google_api_key': 'test_key',
-                'newsapi_key': 'test_key',
                 'google_project_id': 'test_project',
                 'google_location': 'us-central1',
                 'google_credentials_path': None
@@ -1255,6 +1511,9 @@ class WorkingAutonomousAgent3Service:
                     total_articles_stored INTEGER,
                     bangalore_articles INTEGER,
                     future_events INTEGER,
+                    positive_sentiment_articles INTEGER,
+                    negative_sentiment_articles INTEGER,
+                    neutral_sentiment_articles INTEGER,
                     last_run_duration REAL,
                     last_error TEXT,
                     sources TEXT
@@ -1360,6 +1619,9 @@ class WorkingAutonomousAgent3Service:
             # Store articles in vector database
             stored_count = self.vector_db.store_articles(valid_articles)
             
+            # Count sentiment statistics
+            sentiment_stats = self._count_sentiment_statistics(valid_articles)
+            
             # Update statistics
             duration = (datetime.now() - start_time).total_seconds()
             self._update_run_stats(
@@ -1370,7 +1632,8 @@ class WorkingAutonomousAgent3Service:
                 processed=len(valid_articles),
                 stored=stored_count,
                 error=None,
-                sources=['google_news', 'rss_feeds', 'reddit', 'allevents']
+                sources=['google_news', 'rss_feeds', 'reddit', 'allevents'],
+                sentiment_stats=sentiment_stats
             )
             
             # Count Bangalore articles and future events
@@ -1401,7 +1664,8 @@ class WorkingAutonomousAgent3Service:
                 processed=0,
                 stored=0,
                 error=error_msg,
-                sources=['google_news', 'rss_feeds', 'reddit', 'allevents']
+                sources=['google_news', 'rss_feeds', 'reddit', 'allevents'],
+                sentiment_stats=None
             )
     
     async def _validate_and_process_articles(self, articles: List[NewsArticle]) -> List[NewsArticle]:
@@ -1437,6 +1701,7 @@ class WorkingAutonomousAgent3Service:
                         article.category = ai_analysis.get('category', article.category)
                         article.sentiment = ai_analysis.get('sentiment', article.sentiment)
                         article.credibility_score = ai_analysis.get('credibility_score', article.credibility_score)
+                        article.sentiment_analysis = ai_analysis.get('sentiment_analysis')
                     
                     processed_articles.append(article)
                     
@@ -1463,6 +1728,7 @@ class WorkingAutonomousAgent3Service:
                         article.category = ai_analysis.get('category', article.category)
                         article.sentiment = ai_analysis.get('sentiment', article.sentiment)
                         article.credibility_score = ai_analysis.get('credibility_score', article.credibility_score)
+                        article.sentiment_analysis = ai_analysis.get('sentiment_analysis')
                     
                     processed_articles.append(article)
                     
@@ -1472,9 +1738,31 @@ class WorkingAutonomousAgent3Service:
             
             return processed_articles
     
+    def _count_sentiment_statistics(self, articles: List[NewsArticle]) -> Dict[str, int]:
+        """Count sentiment distribution from processed articles"""
+        positive_count = 0
+        negative_count = 0
+        neutral_count = 0
+        
+        for article in articles:
+            if article.sentiment_analysis:
+                sentiment = article.sentiment_analysis.get('sentiment', 'neutral')
+                if sentiment == 'positive':
+                    positive_count += 1
+                elif sentiment == 'negative':
+                    negative_count += 1
+                else:
+                    neutral_count += 1
+        
+        return {
+            'positive': positive_count,
+            'negative': negative_count,
+            'neutral': neutral_count
+        }
+    
     def _update_run_stats(self, run_time: datetime, duration: float, status: str, 
                          collected: int, processed: int, stored: int, 
-                         error: Optional[str], sources: List[str]):
+                         error: Optional[str], sources: List[str], sentiment_stats: Dict[str, int] = None):
         """Update service statistics"""
         self.stats.total_runs += 1
         self.stats.last_run_time = run_time
@@ -1485,6 +1773,12 @@ class WorkingAutonomousAgent3Service:
             self.stats.total_articles_collected += collected
             self.stats.total_articles_processed += processed
             self.stats.total_articles_stored += stored
+            
+            # Update sentiment statistics
+            if sentiment_stats:
+                self.stats.positive_sentiment_articles += sentiment_stats.get('positive', 0)
+                self.stats.negative_sentiment_articles += sentiment_stats.get('negative', 0)
+                self.stats.neutral_sentiment_articles += sentiment_stats.get('neutral', 0)
         else:
             self.stats.failed_runs += 1
         
@@ -1502,14 +1796,17 @@ class WorkingAutonomousAgent3Service:
                 INSERT INTO service_stats 
                 (total_runs, successful_runs, failed_runs, total_articles_collected,
                  total_articles_processed, total_articles_stored, bangalore_articles,
-                 future_events, last_run_duration, last_error, sources)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 future_events, positive_sentiment_articles, negative_sentiment_articles,
+                 neutral_sentiment_articles, last_run_duration, last_error, sources)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ''', (
                 self.stats.total_runs, self.stats.successful_runs, self.stats.failed_runs,
                 self.stats.total_articles_collected, self.stats.total_articles_processed,
                 self.stats.total_articles_stored, self.stats.bangalore_articles,
-                self.stats.future_events, self.stats.last_run_duration,
-                self.stats.last_error, json.dumps(['google_news', 'rss_feeds', 'reddit'])
+                self.stats.future_events, self.stats.positive_sentiment_articles,
+                self.stats.negative_sentiment_articles, self.stats.neutral_sentiment_articles,
+                self.stats.last_run_duration, self.stats.last_error, 
+                json.dumps(['google_news', 'rss_feeds', 'reddit'])
             ))
             conn.commit()
             conn.close()
@@ -1529,6 +1826,9 @@ class WorkingAutonomousAgent3Service:
             'total_articles_stored': self.stats.total_articles_stored,
             'bangalore_articles': self.stats.bangalore_articles,
             'future_events': self.stats.future_events,
+            'positive_sentiment_articles': self.stats.positive_sentiment_articles,
+            'negative_sentiment_articles': self.stats.negative_sentiment_articles,
+            'neutral_sentiment_articles': self.stats.neutral_sentiment_articles,
             'last_run_time': self.stats.last_run_time.isoformat() if self.stats.last_run_time else None,
             'last_run_duration': self.stats.last_run_duration,
             'last_error': self.stats.last_error,
@@ -1562,6 +1862,72 @@ class WorkingAutonomousAgent3Service:
         except Exception as e:
             logger.error(f"Error searching future events: {e}")
             return []
+    
+    def search_by_sentiment(self, sentiment: str, limit: int = 10) -> List[Dict]:
+        """Search articles by sentiment (positive, negative, neutral)"""
+        try:
+            # Get all recent articles first
+            all_articles = self.get_recent_articles(limit=100)  # Get more to filter from
+            
+            # Filter by sentiment
+            filtered_articles = []
+            for article in all_articles:
+                article_sentiment = self._extract_sentiment_from_article(article)
+                if article_sentiment.lower() == sentiment.lower():
+                    filtered_articles.append(article)
+                    if len(filtered_articles) >= limit:
+                        break
+            
+            return filtered_articles
+        except Exception as e:
+            logger.error(f"Error searching by sentiment: {e}")
+            return []
+    
+    def _extract_sentiment_from_article(self, article: Dict) -> str:
+        """Extract sentiment from article data"""
+        try:
+            # Try to get sentiment from AI analysis first
+            if article.get('ai_analysis') and isinstance(article['ai_analysis'], dict):
+                sentiment_score = article['ai_analysis'].get('sentiment', 0.5)
+                if sentiment_score > 0.6:
+                    return 'positive'
+                elif sentiment_score < 0.4:
+                    return 'negative'
+                else:
+                    return 'neutral'
+            
+            # Try to get sentiment from sentiment_analysis
+            if article.get('sentiment_analysis') and isinstance(article['sentiment_analysis'], dict):
+                sentiment = article['sentiment_analysis'].get('sentiment', 'neutral')
+                return sentiment
+            
+            # Try to get sentiment from direct sentiment field
+            if article.get('sentiment'):
+                sentiment_score = float(article['sentiment'])
+                if sentiment_score > 0.6:
+                    return 'positive'
+                elif sentiment_score < 0.4:
+                    return 'negative'
+                else:
+                    return 'neutral'
+            
+            # Fallback to neutral
+            return 'neutral'
+        except Exception as e:
+            logger.error(f"Error extracting sentiment from article: {e}")
+            return 'neutral'
+    
+    def query_articles_by_sentiment(self, sentiment_type: str, limit: int = 10) -> List[Dict]:
+        """Direct SQLite query for articles by sentiment"""
+        return self.vector_db.query_articles_by_sentiment(sentiment_type, limit)
+    
+    def query_articles_by_category(self, category: str, limit: int = 10) -> List[Dict]:
+        """Direct SQLite query for articles by category"""
+        return self.vector_db.query_articles_by_category(category, limit)
+    
+    def get_all_articles_direct(self, limit: int = 10, offset: int = 0) -> List[Dict]:
+        """Direct SQLite query for all articles with pagination"""
+        return self.vector_db.get_all_articles(limit, offset)
 
 # Global service instance
 service = None

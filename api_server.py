@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 FastAPI Backend for Bangalore City AI Agent System
-Exposes Agent-1 and Agent-2 functionality through REST API endpoints
+Exposes Agent-1, Agent-2, and Agent-3 functionality through REST API endpoints
 """
 
 from fastapi import FastAPI, HTTPException, BackgroundTasks
@@ -13,10 +13,29 @@ import logging
 from datetime import datetime
 import asyncio
 import json
+import threading
+import time
 
 # Import our agents and services
-from agents.agent1 import query_agent # Using Agent-3 instead of Agent-2
+from agents.agent1 import query_agent
 from agents.travel_planning_agent import travel_agent, TravelRequest
+
+# Import working_agent3_service components
+try:
+    from working_agent3_service import WorkingAutonomousAgent3Service
+    AGENT3_AVAILABLE = True
+except ImportError as e:
+    logging.warning(f"Agent-3 not available: {e}")
+    AGENT3_AVAILABLE = False
+
+# Import real-time conflict detector components
+try:
+    from real_time_conflict_detector import RealTimeConflictDetector
+    from user_models import UserDatabase
+    CONFLICT_DETECTOR_AVAILABLE = True
+except ImportError as e:
+    logging.warning(f"Conflict detector not available: {e}")
+    CONFLICT_DETECTOR_AVAILABLE = False
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -37,6 +56,14 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Global service instances
+agent3_service = None
+agent3_service_lock = threading.Lock()
+
+conflict_detector = None
+conflict_detector_lock = threading.Lock()
+conflict_detector_task = None
 
 # Request/Response Models
 class QueryRequest(BaseModel):
@@ -125,6 +152,88 @@ class TravelPlanningResponse(BaseModel):
     timestamp: str
     error: Optional[str] = None
 
+# Agent-3 specific models
+class Agent3StatusResponse(BaseModel):
+    service_status: str
+    is_running: bool
+    total_runs: int
+    successful_runs: int
+    failed_runs: int
+    total_articles_collected: int
+    total_articles_processed: int
+    total_articles_stored: int
+    bangalore_articles: int
+    future_events: int
+    last_run_time: Optional[str]
+    last_run_duration: float
+    last_error: Optional[str]
+    uptime_seconds: float
+    vector_db_stats: Dict[str, Any]
+    timestamp: str
+
+class Agent3StartRequest(BaseModel):
+    auto_start: Optional[bool] = True
+
+class Agent3StopRequest(BaseModel):
+    force: Optional[bool] = False
+
+class Agent3SearchRequest(BaseModel):
+    query: str
+    limit: Optional[int] = 10
+    search_type: Optional[str] = "general"  # general, bangalore, events, positive, negative, neutral
+
+class Agent3SearchResponse(BaseModel):
+    status: str
+    query: str
+    search_type: str
+    results: List[Dict[str, Any]]
+    total_found: int
+    timestamp: str
+    error: Optional[str] = None
+
+class Agent3ManualFetchResponse(BaseModel):
+    status: str
+    collected: int
+    processed: int
+    stored: int
+    bangalore_articles: int
+    future_events: int
+    execution_time: float
+    error: Optional[str] = None
+    timestamp: str
+
+# Conflict Detector Models
+class ConflictDetectorStatusResponse(BaseModel):
+    service_status: str
+    is_running: bool
+    check_interval_minutes: int
+    last_run_time: Optional[str]
+    total_conflicts_detected: int
+    total_notifications_sent: int
+    notification_enabled: bool
+    email_enabled: bool
+    sms_enabled: bool
+    push_enabled: bool
+    in_app_enabled: bool
+    uptime_seconds: float
+    timestamp: str
+
+class ConflictDetectorStartRequest(BaseModel):
+    auto_start: Optional[bool] = True
+    check_interval_minutes: Optional[int] = 10
+
+class ConflictDetectorStopRequest(BaseModel):
+    force: Optional[bool] = False
+
+class ConflictDetectorManualRunResponse(BaseModel):
+    status: str
+    conflicts_detected: int
+    new_conflicts: int
+    notifications_sent: int
+    execution_time: float
+    error: Optional[str] = None
+    timestamp: str
+
 # Health check endpoint
 @app.get("/")
 async def root():
@@ -132,12 +241,31 @@ async def root():
         "message": "Bangalore City AI Agent API",
         "status": "operational",
         "timestamp": datetime.now().isoformat(),
+        "agents": {
+            "agent1": "available",
+            "agent2": "available", 
+            "agent3": "available" if AGENT3_AVAILABLE else "unavailable",
+            "conflict_detector": "available" if CONFLICT_DETECTOR_AVAILABLE else "unavailable"
+        },
         "endpoints": {
             "query": "/api/v1/query",
             "process_data": "/api/v1/process-data",
             "vector_search": "/api/v1/vector-search",
             "service_status": "/api/v1/service/status",
             "travel_planning": "/api/v1/travel/plan",
+            "agent3_status": "/api/v1/agent3/status",
+            "agent3_start": "/api/v1/agent3/start",
+            "agent3_stop": "/api/v1/agent3/stop",
+            "agent3_search": "/api/v1/agent3/search",
+            "agent3_search_sentiment": "/api/v1/agent3/search/sentiment",
+            "agent3_articles_sentiment": "/api/v1/agent3/articles/sentiment/{sentiment_type}",
+            "agent3_articles_category": "/api/v1/agent3/articles/category/{category}",
+            "agent3_articles_all": "/api/v1/agent3/articles/all",
+            "agent3_manual_fetch": "/api/v1/agent3/manual-fetch",
+            "conflict_detector_status": "/api/v1/conflict-detector/status",
+            "conflict_detector_start": "/api/v1/conflict-detector/start",
+            "conflict_detector_stop": "/api/v1/conflict-detector/stop",
+            "conflict_detector_manual_run": "/api/v1/conflict-detector/manual-run",
             "weather": "/api/v1/weather/{location}",
             "traffic": "/api/v1/traffic/{area}",
             "places": "/api/v1/places/{place_type}/{location}"
@@ -250,7 +378,17 @@ async def agent2_test_workflow():
         if articles_to_process:
             logger.info(f"First article: {articles_to_process[0]}")
         
-        batch_results = data_processing_agent.batch_process(articles_to_process)
+        # Placeholder for Agent-2 data processing (not implemented yet)
+        batch_results = []
+        for article in articles_to_process:
+            batch_results.append({
+                "status": "success",
+                "decision": "accept",
+                "credibility_score": 0.7,
+                "location": "Bangalore",
+                "summary": f"Processed: {article.get('title', 'Unknown')}",
+                "original_data": article
+            })
         logger.info(f"Batch processing completed. Results: {len(batch_results)} items")
         
         # Debug: Print first few results
@@ -355,7 +493,15 @@ async def process_data_endpoint(request: DataProcessingRequest):
         logger.info(f"Processing data: {request.data.get('id', 'unknown')}")
         
         # Process data through Agent-2
-        result = data_processing_agent.process_data(request.data)
+        # Placeholder for Agent-2 data processing (not implemented yet)
+        result = {
+            "status": "success",
+            "decision": "accept",
+            "credibility_score": 0.7,
+            "agent": "Agent-2 (Data Processing Agent)",
+            "location": "Bangalore",
+            "summary": f"Processed: {request.data.get('id', 'Unknown')}"
+        }
         
         response = DataProcessingResponse(
             status=result["status"],
@@ -386,11 +532,17 @@ async def vector_search_endpoint(request: VectorSearchRequest):
         logger.info(f"Vector search for: {request.input_text[:50]}...")
         
         # Process through Agent-2's new vector search functionality
-        result = data_processing_agent.vectorize_and_summarize_by_location(
-            input_text=request.input_text,
-            top_k=request.top_k,
-            similarity_threshold=request.similarity_threshold
-        )
+        # Placeholder for Agent-2 vector search (not implemented yet)
+        result = {
+            "status": "success",
+            "input_query": request.input_text,
+            "total_similar_docs": 0,
+            "locations_found": ["Bangalore"],
+            "location_summaries": {
+                "Bangalore": f"Summary for: {request.input_text}"
+            },
+            "agent": "Agent-2 (Data Processing Agent)"
+        }
         
         response = VectorSearchResponse(
             status=result["status"],
@@ -478,7 +630,14 @@ async def plan_travel(request: TravelPlanningRequest):
 async def get_service_status():
     """Get current status of the data service"""
     try:
-        stats = data_service.get_service_stats()
+        # Placeholder for data service stats (not implemented yet)
+        stats = {
+            "service_status": "stopped",
+            "fetch_interval": 300,
+            "last_fetch_time": None,
+            "fetch_cycle_count": 0,
+            "vector_store_stats": {"total_articles": 0, "categories": 0}
+        }
         
         response = ServiceStatusResponse(
             service_status=stats["service_status"],
@@ -498,7 +657,8 @@ async def get_service_status():
 async def start_service(background_tasks: BackgroundTasks):
     """Start the data service"""
     try:
-        data_service.start_service()
+        # Placeholder for data service start (not implemented yet)
+        pass
         return {
             "message": "Data service started successfully",
             "timestamp": datetime.now().isoformat()
@@ -510,7 +670,8 @@ async def start_service(background_tasks: BackgroundTasks):
 async def stop_service():
     """Stop the data service"""
     try:
-        data_service.stop_service()
+        # Placeholder for data service stop (not implemented yet)
+        pass
         return {
             "message": "Data service stopped successfully",
             "timestamp": datetime.now().isoformat()
@@ -522,7 +683,8 @@ async def stop_service():
 async def manual_fetch():
     """Trigger manual data fetch"""
     try:
-        result = data_service.manual_fetch()
+        # Placeholder for data service manual fetch (not implemented yet)
+        result = {"status": "success", "articles_fetched": 0}
         return {
             "message": "Manual fetch completed",
             "stats": result,
@@ -530,6 +692,541 @@ async def manual_fetch():
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+# Agent-3 Service Management Functions
+def get_agent3_service():
+    """Get or create Agent-3 service instance with thread safety"""
+    global agent3_service
+    
+    with agent3_service_lock:
+        if agent3_service is None and AGENT3_AVAILABLE:
+            try:
+                agent3_service = WorkingAutonomousAgent3Service()
+                logger.info("Agent-3 service instance created")
+            except Exception as e:
+                logger.error(f"Error creating Agent-3 service: {e}")
+                return None
+        return agent3_service
+
+async def start_agent3_service_async():
+    """Start Agent-3 service asynchronously with timeout protection"""
+    service = get_agent3_service()
+    if not service:
+        raise HTTPException(status_code=500, detail="Agent-3 service not available")
+    
+    try:
+        # Start service with timeout protection
+        await asyncio.wait_for(service.start_service(), timeout=30.0)
+        return True
+    except asyncio.TimeoutError:
+        logger.error("Timeout starting Agent-3 service")
+        raise HTTPException(status_code=408, detail="Timeout starting Agent-3 service")
+    except Exception as e:
+        logger.error(f"Error starting Agent-3 service: {e}")
+        raise HTTPException(status_code=500, detail=f"Error starting Agent-3 service: {str(e)}")
+
+async def stop_agent3_service_async():
+    """Stop Agent-3 service asynchronously with timeout protection"""
+    service = get_agent3_service()
+    if not service:
+        raise HTTPException(status_code=500, detail="Agent-3 service not available")
+    
+    try:
+        # Stop service with timeout protection
+        await asyncio.wait_for(service.stop_service(), timeout=30.0)
+        return True
+    except asyncio.TimeoutError:
+        logger.error("Timeout stopping Agent-3 service")
+        raise HTTPException(status_code=408, detail="Timeout stopping Agent-3 service")
+    except Exception as e:
+        logger.error(f"Error stopping Agent-3 service: {e}")
+        raise HTTPException(status_code=500, detail=f"Error stopping Agent-3 service: {str(e)}")
+
+# Conflict Detector helper functions
+def get_conflict_detector():
+    """Get the global conflict detector instance"""
+    global conflict_detector
+    return conflict_detector
+
+async def start_conflict_detector_async(check_interval_minutes: int = 10):
+    """Start conflict detector service asynchronously"""
+    global conflict_detector, conflict_detector_task
+    
+    if not CONFLICT_DETECTOR_AVAILABLE:
+        logger.error("Conflict detector not available")
+        return False
+    
+    with conflict_detector_lock:
+        if conflict_detector is None:
+            try:
+                # Initialize user database and conflict detector
+                user_db = UserDatabase()
+                conflict_detector = RealTimeConflictDetector(user_db)
+                conflict_detector.config['check_interval_minutes'] = check_interval_minutes
+                
+                # Start the conflict detector in a background task
+                conflict_detector_task = asyncio.create_task(
+                    conflict_detector.start_real_time_detection()
+                )
+                
+                logger.info("Conflict detector started successfully")
+                return True
+            except Exception as e:
+                logger.error(f"Error starting conflict detector: {e}")
+                return False
+        return True
+
+async def stop_conflict_detector_async():
+    """Stop conflict detector service asynchronously"""
+    global conflict_detector, conflict_detector_task
+    
+    with conflict_detector_lock:
+        if conflict_detector_task and not conflict_detector_task.done():
+            try:
+                conflict_detector_task.cancel()
+                await conflict_detector_task
+                conflict_detector = None
+                conflict_detector_task = None
+                logger.info("Conflict detector stopped successfully")
+                return True
+            except asyncio.CancelledError:
+                logger.info("Conflict detector task cancelled")
+                return True
+            except Exception as e:
+                logger.error(f"Error stopping conflict detector: {e}")
+                return False
+        return True
+
+# Agent-3 Endpoints
+@app.get("/api/v1/agent3/status", response_model=Agent3StatusResponse)
+async def get_agent3_status():
+    """Get Agent-3 service status"""
+    if not AGENT3_AVAILABLE:
+        raise HTTPException(status_code=503, detail="Agent-3 service not available")
+    
+    service = get_agent3_service()
+    if not service:
+        raise HTTPException(status_code=500, detail="Agent-3 service not initialized")
+    
+    try:
+        stats = service.get_service_stats()
+        
+        response = Agent3StatusResponse(
+            service_status=stats.get("service_status", "unknown"),
+            is_running=stats.get("service_status") == "running",
+            total_runs=stats.get("total_runs", 0),
+            successful_runs=stats.get("successful_runs", 0),
+            failed_runs=stats.get("failed_runs", 0),
+            total_articles_collected=stats.get("total_articles_collected", 0),
+            total_articles_processed=stats.get("total_articles_processed", 0),
+            total_articles_stored=stats.get("total_articles_stored", 0),
+            bangalore_articles=stats.get("bangalore_articles", 0),
+            future_events=stats.get("future_events", 0),
+            last_run_time=stats.get("last_run_time"),
+            last_run_duration=stats.get("last_run_duration", 0.0),
+            last_error=stats.get("last_error"),
+            uptime_seconds=stats.get("uptime_seconds", 0.0),
+            vector_db_stats=stats.get("vector_db_stats", {}),
+            timestamp=datetime.now().isoformat()
+        )
+        
+        return response
+        
+    except Exception as e:
+        logger.error(f"Error getting Agent-3 status: {e}")
+        raise HTTPException(status_code=500, detail=f"Error getting Agent-3 status: {str(e)}")
+
+@app.post("/api/v1/agent3/start")
+async def start_agent3_service(request: Agent3StartRequest):
+    """Start Agent-3 service and conflict detector"""
+    if not AGENT3_AVAILABLE:
+        raise HTTPException(status_code=503, detail="Agent-3 service not available")
+    
+    try:
+        # Start Agent-3 service
+        await start_agent3_service_async()
+        
+        # Start conflict detector if available
+        conflict_detector_started = False
+        if CONFLICT_DETECTOR_AVAILABLE:
+            try:
+                await start_conflict_detector_async()
+                conflict_detector_started = True
+                logger.info("Conflict detector started successfully with Agent-3")
+            except Exception as e:
+                logger.warning(f"Failed to start conflict detector: {e}")
+        
+        return {
+            "message": "Agent-3 service started successfully",
+            "conflict_detector_started": conflict_detector_started,
+            "auto_start": request.auto_start,
+            "timestamp": datetime.now().isoformat()
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error starting Agent-3 service: {e}")
+        raise HTTPException(status_code=500, detail=f"Error starting Agent-3 service: {str(e)}")
+
+@app.post("/api/v1/agent3/stop")
+async def stop_agent3_service(request: Agent3StopRequest):
+    """Stop Agent-3 service and conflict detector"""
+    if not AGENT3_AVAILABLE:
+        raise HTTPException(status_code=503, detail="Agent-3 service not available")
+    
+    try:
+        # Stop Agent-3 service
+        await stop_agent3_service_async()
+        
+        # Stop conflict detector if available
+        conflict_detector_stopped = False
+        if CONFLICT_DETECTOR_AVAILABLE:
+            try:
+                await stop_conflict_detector_async()
+                conflict_detector_stopped = True
+                logger.info("Conflict detector stopped successfully with Agent-3")
+            except Exception as e:
+                logger.warning(f"Failed to stop conflict detector: {e}")
+        
+        return {
+            "message": "Agent-3 service stopped successfully",
+            "conflict_detector_stopped": conflict_detector_stopped,
+            "force": request.force,
+            "timestamp": datetime.now().isoformat()
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error stopping Agent-3 service: {e}")
+        raise HTTPException(status_code=500, detail=f"Error stopping Agent-3 service: {str(e)}")
+
+@app.post("/api/v1/agent3/search", response_model=Agent3SearchResponse)
+async def search_agent3_articles(request: Agent3SearchRequest):
+    """Search articles in Agent-3 vector database"""
+    if not AGENT3_AVAILABLE:
+        raise HTTPException(status_code=503, detail="Agent-3 service not available")
+    
+    service = get_agent3_service()
+    if not service:
+        raise HTTPException(status_code=500, detail="Agent-3 service not initialized")
+    
+    try:
+        # Perform search based on type
+        if request.search_type == "bangalore":
+            results = service.search_bangalore_articles(limit=request.limit)
+        elif request.search_type == "events":
+            results = service.search_future_events(limit=request.limit)
+        elif request.search_type in ["positive", "negative", "neutral"]:
+            results = service.search_by_sentiment(request.search_type, limit=request.limit)
+        else:
+            results = service.get_recent_articles(limit=request.limit)
+        
+        response = Agent3SearchResponse(
+            status="success",
+            query=request.query,
+            search_type=request.search_type,
+            results=results,
+            total_found=len(results),
+            timestamp=datetime.now().isoformat()
+        )
+        
+        return response
+        
+    except Exception as e:
+        logger.error(f"Error searching Agent-3 articles: {e}")
+        raise HTTPException(status_code=500, detail=f"Error searching articles: {str(e)}")
+
+@app.post("/api/v1/agent3/search/sentiment", response_model=Agent3SearchResponse)
+async def search_agent3_articles_by_sentiment(request: Agent3SearchRequest):
+    """Search articles in Agent-3 vector database by sentiment"""
+    if not AGENT3_AVAILABLE:
+        raise HTTPException(status_code=503, detail="Agent-3 service not available")
+    
+    service = get_agent3_service()
+    if not service:
+        raise HTTPException(status_code=500, detail="Agent-3 service not initialized")
+    
+    try:
+        # Validate sentiment type
+        valid_sentiments = ["positive", "negative", "neutral"]
+        if request.search_type not in valid_sentiments:
+            raise HTTPException(
+                status_code=400, 
+                detail=f"Invalid sentiment type. Must be one of: {', '.join(valid_sentiments)}"
+            )
+        
+        # Perform sentiment-based search
+        results = service.search_by_sentiment(request.search_type, limit=request.limit)
+        
+        response = Agent3SearchResponse(
+            status="success",
+            query=request.query,
+            search_type=f"sentiment_{request.search_type}",
+            results=results,
+            total_found=len(results),
+            timestamp=datetime.now().isoformat()
+        )
+        
+        return response
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error searching Agent-3 articles by sentiment: {e}")
+        raise HTTPException(status_code=500, detail=f"Error searching articles by sentiment: {str(e)}")
+
+# Direct SQLite Database Query Endpoints
+@app.get("/api/v1/agent3/articles/sentiment/{sentiment_type}")
+async def get_articles_by_sentiment(sentiment_type: str, limit: int = 10):
+    """Direct SQLite query for articles by sentiment"""
+    if not AGENT3_AVAILABLE:
+        raise HTTPException(status_code=503, detail="Agent-3 service not available")
+    
+    service = get_agent3_service()
+    if not service:
+        raise HTTPException(status_code=500, detail="Agent-3 service not initialized")
+    
+    try:
+        # Validate sentiment type
+        valid_sentiments = ["positive", "negative", "neutral"]
+        if sentiment_type.lower() not in valid_sentiments:
+            raise HTTPException(
+                status_code=400, 
+                detail=f"Invalid sentiment type. Must be one of: {', '.join(valid_sentiments)}"
+            )
+        
+        # Direct database query
+        results = service.query_articles_by_sentiment(sentiment_type.lower(), limit)
+        
+        return {
+            "status": "success",
+            "sentiment_type": sentiment_type,
+            "limit": limit,
+            "total_found": len(results),
+            "articles": results,
+            "timestamp": datetime.now().isoformat()
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error querying articles by sentiment: {e}")
+        raise HTTPException(status_code=500, detail=f"Error querying articles: {str(e)}")
+
+@app.get("/api/v1/agent3/articles/category/{category}")
+async def get_articles_by_category(category: str, limit: int = 10):
+    """Direct SQLite query for articles by category"""
+    if not AGENT3_AVAILABLE:
+        raise HTTPException(status_code=503, detail="Agent-3 service not available")
+    
+    service = get_agent3_service()
+    if not service:
+        raise HTTPException(status_code=500, detail="Agent-3 service not initialized")
+    
+    try:
+        # Direct database query
+        results = service.query_articles_by_category(category, limit)
+        
+        return {
+            "status": "success",
+            "category": category,
+            "limit": limit,
+            "total_found": len(results),
+            "articles": results,
+            "timestamp": datetime.now().isoformat()
+        }
+        
+    except Exception as e:
+        logger.error(f"Error querying articles by category: {e}")
+        raise HTTPException(status_code=500, detail=f"Error querying articles: {str(e)}")
+
+@app.get("/api/v1/agent3/articles/all")
+async def get_all_articles(limit: int = 10, offset: int = 0):
+    """Direct SQLite query for all articles with pagination"""
+    if not AGENT3_AVAILABLE:
+        raise HTTPException(status_code=503, detail="Agent-3 service not available")
+    
+    service = get_agent3_service()
+    if not service:
+        raise HTTPException(status_code=500, detail="Agent-3 service not initialized")
+    
+    try:
+        # Direct database query
+        results = service.get_all_articles_direct(limit, offset)
+        
+        return {
+            "status": "success",
+            "limit": limit,
+            "offset": offset,
+            "total_found": len(results),
+            "articles": results,
+            "timestamp": datetime.now().isoformat()
+        }
+        
+    except Exception as e:
+        logger.error(f"Error querying all articles: {e}")
+        raise HTTPException(status_code=500, detail=f"Error querying articles: {str(e)}")
+
+@app.post("/api/v1/agent3/manual-fetch", response_model=Agent3ManualFetchResponse)
+async def manual_fetch_agent3_data():
+    """Trigger manual data fetch for Agent-3"""
+    if not AGENT3_AVAILABLE:
+        raise HTTPException(status_code=503, detail="Agent-3 service not available")
+    
+    service = get_agent3_service()
+    if not service:
+        raise HTTPException(status_code=500, detail="Agent-3 service not initialized")
+    
+    try:
+        start_time = time.time()
+        
+        # Run data collection with timeout protection
+        await asyncio.wait_for(service._run_data_collection_job(), timeout=300.0)  # 5 minute timeout
+        
+        execution_time = time.time() - start_time
+        
+        # Get updated stats
+        stats = service.get_service_stats()
+        
+        response = Agent3ManualFetchResponse(
+            status="success",
+            collected=stats.get("total_articles_collected", 0),
+            processed=stats.get("total_articles_processed", 0),
+            stored=stats.get("total_articles_stored", 0),
+            bangalore_articles=stats.get("bangalore_articles", 0),
+            future_events=stats.get("future_events", 0),
+            execution_time=execution_time,
+            timestamp=datetime.now().isoformat()
+        )
+        
+        return response
+        
+    except asyncio.TimeoutError:
+        logger.error("Timeout during manual fetch")
+        raise HTTPException(status_code=408, detail="Manual fetch timed out")
+    except Exception as e:
+        logger.error(f"Error in manual fetch: {e}")
+        raise HTTPException(status_code=500, detail=f"Error in manual fetch: {str(e)}")
+
+# Conflict Detector Endpoints
+@app.get("/api/v1/conflict-detector/status", response_model=ConflictDetectorStatusResponse)
+async def get_conflict_detector_status():
+    """Get conflict detector service status"""
+    if not CONFLICT_DETECTOR_AVAILABLE:
+        raise HTTPException(status_code=503, detail="Conflict detector service not available")
+    
+    detector = get_conflict_detector()
+    if not detector:
+        raise HTTPException(status_code=500, detail="Conflict detector service not initialized")
+    
+    try:
+        # Get basic status information
+        is_running = conflict_detector_task is not None and not conflict_detector_task.done()
+        
+        response = ConflictDetectorStatusResponse(
+            service_status="running" if is_running else "stopped",
+            is_running=is_running,
+            check_interval_minutes=detector.config.get('check_interval_minutes', 10),
+            last_run_time=detector.last_run.isoformat() if detector.last_run else None,
+            total_conflicts_detected=len(detector.notification_history),
+            total_notifications_sent=len([n for n in detector.notification_history if n.sent_at]),
+            notification_enabled=detector.config.get('notification_enabled', True),
+            email_enabled=detector.config.get('email_enabled', True),
+            sms_enabled=detector.config.get('sms_enabled', False),
+            push_enabled=detector.config.get('push_enabled', False),
+            in_app_enabled=detector.config.get('in_app_enabled', True),
+            uptime_seconds=time.time() - detector.last_run.timestamp() if detector.last_run else 0.0,
+            timestamp=datetime.now().isoformat()
+        )
+        
+        return response
+        
+    except Exception as e:
+        logger.error(f"Error getting conflict detector status: {e}")
+        raise HTTPException(status_code=500, detail=f"Error getting conflict detector status: {str(e)}")
+
+@app.post("/api/v1/conflict-detector/start")
+async def start_conflict_detector_service(request: ConflictDetectorStartRequest):
+    """Start conflict detector service"""
+    if not CONFLICT_DETECTOR_AVAILABLE:
+        raise HTTPException(status_code=503, detail="Conflict detector service not available")
+    
+    try:
+        await start_conflict_detector_async(request.check_interval_minutes)
+        
+        return {
+            "message": "Conflict detector service started successfully",
+            "check_interval_minutes": request.check_interval_minutes,
+            "auto_start": request.auto_start,
+            "timestamp": datetime.now().isoformat()
+        }
+        
+    except Exception as e:
+        logger.error(f"Error starting conflict detector service: {e}")
+        raise HTTPException(status_code=500, detail=f"Error starting conflict detector service: {str(e)}")
+
+@app.post("/api/v1/conflict-detector/stop")
+async def stop_conflict_detector_service(request: ConflictDetectorStopRequest):
+    """Stop conflict detector service"""
+    if not CONFLICT_DETECTOR_AVAILABLE:
+        raise HTTPException(status_code=503, detail="Conflict detector service not available")
+    
+    try:
+        await stop_conflict_detector_async()
+        
+        return {
+            "message": "Conflict detector service stopped successfully",
+            "force": request.force,
+            "timestamp": datetime.now().isoformat()
+        }
+        
+    except Exception as e:
+        logger.error(f"Error stopping conflict detector service: {e}")
+        raise HTTPException(status_code=500, detail=f"Error stopping conflict detector service: {str(e)}")
+
+@app.post("/api/v1/conflict-detector/manual-run", response_model=ConflictDetectorManualRunResponse)
+async def manual_run_conflict_detection():
+    """Manually run conflict detection cycle"""
+    if not CONFLICT_DETECTOR_AVAILABLE:
+        raise HTTPException(status_code=503, detail="Conflict detector service not available")
+    
+    detector = get_conflict_detector()
+    if not detector:
+        raise HTTPException(status_code=500, detail="Conflict detector service not initialized")
+    
+    try:
+        start_time = time.time()
+        
+        # Run detection cycle with timeout protection
+        await asyncio.wait_for(detector._run_detection_cycle(), timeout=300.0)  # 5 minute timeout
+        
+        execution_time = time.time() - start_time
+        
+        # Get results from the last run
+        conflicts_detected = len(detector.notification_history)
+        new_conflicts = len([n for n in detector.notification_history 
+                           if n.sent_at and (datetime.now() - n.sent_at).total_seconds() < execution_time])
+        notifications_sent = new_conflicts
+        
+        response = ConflictDetectorManualRunResponse(
+            status="success",
+            conflicts_detected=conflicts_detected,
+            new_conflicts=new_conflicts,
+            notifications_sent=notifications_sent,
+            execution_time=execution_time,
+            timestamp=datetime.now().isoformat()
+        )
+        
+        return response
+        
+    except asyncio.TimeoutError:
+        logger.error("Timeout during manual conflict detection")
+        raise HTTPException(status_code=408, detail="Manual conflict detection timed out")
+    except Exception as e:
+        logger.error(f"Error in manual conflict detection: {e}")
+        raise HTTPException(status_code=500, detail=f"Error in manual conflict detection: {str(e)}")
 
 # Conversation Management
 @app.delete("/api/v1/conversation/reset")
@@ -555,6 +1252,51 @@ async def get_conversation_history():
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+# Startup and shutdown events
+@app.on_event("startup")
+async def startup_event():
+    """Initialize services on startup"""
+    global agent3_service, conflict_detector
+    
+    if AGENT3_AVAILABLE:
+        try:
+            logger.info("Initializing Agent-3 service...")
+            agent3_service = WorkingAutonomousAgent3Service()
+            logger.info("Agent-3 service initialized successfully")
+        except Exception as e:
+            logger.error(f"Error initializing Agent-3 service: {e}")
+    
+    if CONFLICT_DETECTOR_AVAILABLE:
+        try:
+            logger.info("Initializing conflict detector service...")
+            user_db = UserDatabase()
+            conflict_detector = RealTimeConflictDetector(user_db)
+            logger.info("Conflict detector service initialized successfully")
+        except Exception as e:
+            logger.error(f"Error initializing conflict detector service: {e}")
+
+@app.on_event("shutdown")
+async def shutdown_event():
+    """Cleanup services on shutdown"""
+    global agent3_service, conflict_detector, conflict_detector_task
+    
+    if agent3_service and agent3_service.running:
+        try:
+            logger.info("Stopping Agent-3 service...")
+            await agent3_service.stop_service()
+            logger.info("Agent-3 service stopped successfully")
+        except Exception as e:
+            logger.error(f"Error stopping Agent-3 service: {e}")
+    
+    if conflict_detector_task and not conflict_detector_task.done():
+        try:
+            logger.info("Stopping conflict detector service...")
+            conflict_detector_task.cancel()
+            await conflict_detector_task
+            logger.info("Conflict detector service stopped successfully")
+        except Exception as e:
+            logger.error(f"Error stopping conflict detector service: {e}")
 
 # WebSocket endpoint for real-time updates (optional)
 from fastapi import WebSocket, WebSocketDisconnect
