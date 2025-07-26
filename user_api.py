@@ -22,9 +22,6 @@ app = FastAPI(
     version="1.0.0"
 )
 
-# Firebase Auth - Client will send Firebase ID token in Authorization header
-# The client should verify the token with Firebase and send the UID
-
 # Initialize database
 user_db = UserDatabase()
 
@@ -32,7 +29,6 @@ user_db = UserDatabase()
 class UserCreateRequest(BaseModel):
     username: str
     email: EmailStr
-    firebase_uid: str  # Firebase Auth UID
     interests: Optional[List[str]] = []
 
 class UserUpdateRequest(BaseModel):
@@ -107,17 +103,12 @@ class ConflictDetectionRequest(BaseModel):
 
 # Login is handled by Firebase Auth - no need for separate login endpoint
 
-# Firebase Auth helper
-async def get_current_user(firebase_uid: str = Header(..., alias="X-Firebase-UID")) -> str:
-    """Get current user from Firebase UID header"""
-    try:
-        # Verify user exists in database
-        user = user_db.get_user(firebase_uid=firebase_uid)
-        if not user:
-            raise HTTPException(status_code=401, detail="User not found")
-        return user.user_id
-    except Exception as e:
-        raise HTTPException(status_code=401, detail="Invalid Firebase UID")
+# No authentication - user_id will be passed as query parameter or path parameter
+async def get_user_id(user_id: str) -> str:
+    """Get user ID from request parameters"""
+    if not user_id:
+        raise HTTPException(status_code=400, detail="User ID is required")
+    return user_id
 
 # Helper functions
 def dict_to_location(location_dict: Dict[str, Any]) -> Optional[Location]:
@@ -148,22 +139,20 @@ async def create_user(request: UserCreateRequest):
         user_id = user_db.create_user(
             username=request.username,
             email=request.email,
-            firebase_uid=request.firebase_uid,
             interests=request.interests
         )
         
         return {
             "message": "User created successfully",
-            "user_id": user_id,
-            "firebase_uid": request.firebase_uid
+            "user_id": user_id
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error creating user: {str(e)}")
 
 # Login is handled by Firebase Auth - no separate login endpoint needed
 
-@app.get("/users/me", response_model=UserResponse)
-async def get_current_user_profile(user_id: str = Depends(get_current_user)):
+@app.get("/users/{user_id}", response_model=UserResponse)
+async def get_user_profile(user_id: str):
     """Get current user's profile"""
     try:
         user = user_db.get_user(user_id=user_id)
@@ -185,10 +174,10 @@ async def get_current_user_profile(user_id: str = Depends(get_current_user)):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error fetching user profile: {str(e)}")
 
-@app.put("/users/me", response_model=UserResponse)
+@app.put("/users/{user_id}", response_model=UserResponse)
 async def update_user_profile(
-    request: UserUpdateRequest,
-    user_id: str = Depends(get_current_user)
+    user_id: str,
+    request: UserUpdateRequest
 ):
     """Update current user's profile"""
     try:
@@ -232,8 +221,8 @@ async def update_user_profile(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error updating user profile: {str(e)}")
 
-@app.delete("/users/me", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_user_account(user_id: str = Depends(get_current_user)):
+@app.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_user_account(user_id: str):
     """Delete current user's account"""
     try:
         success = user_db.delete_user(user_id)
@@ -246,10 +235,10 @@ async def delete_user_account(user_id: str = Depends(get_current_user)):
 
 # User Events Endpoints
 
-@app.post("/users/me/events", response_model=UserEventResponse, status_code=status.HTTP_201_CREATED)
+@app.post("/users/{user_id}/events", response_model=UserEventResponse, status_code=status.HTTP_201_CREATED)
 async def create_user_event(
-    request: UserEventCreateRequest,
-    user_id: str = Depends(get_current_user)
+    user_id: str,
+    request: UserEventCreateRequest
 ):
     """Create a new user event"""
     try:
@@ -297,11 +286,11 @@ async def create_user_event(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error creating event: {str(e)}")
 
-@app.get("/users/me/events", response_model=List[UserEventResponse])
+@app.get("/users/{user_id}/events", response_model=List[UserEventResponse])
 async def get_user_events(
+    user_id: str,
     start_date: Optional[date] = None,
-    end_date: Optional[date] = None,
-    user_id: str = Depends(get_current_user)
+    end_date: Optional[date] = None
 ):
     """Get user's events within date range"""
     try:
@@ -330,10 +319,10 @@ async def get_user_events(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error fetching events: {str(e)}")
 
-@app.get("/users/me/events/{event_id}", response_model=UserEventResponse)
+@app.get("/users/{user_id}/events/{event_id}", response_model=UserEventResponse)
 async def get_user_event(
-    event_id: str,
-    user_id: str = Depends(get_current_user)
+    user_id: str,
+    event_id: str
 ):
     """Get specific user event"""
     try:
@@ -364,11 +353,11 @@ async def get_user_event(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error fetching event: {str(e)}")
 
-@app.put("/users/me/events/{event_id}", response_model=UserEventResponse)
+@app.put("/users/{user_id}/events/{event_id}", response_model=UserEventResponse)
 async def update_user_event(
+    user_id: str,
     event_id: str,
-    request: UserEventUpdateRequest,
-    user_id: str = Depends(get_current_user)
+    request: UserEventUpdateRequest
 ):
     """Update user event"""
     try:
@@ -425,10 +414,10 @@ async def update_user_event(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error updating event: {str(e)}")
 
-@app.delete("/users/me/events/{event_id}", status_code=status.HTTP_204_NO_CONTENT)
+@app.delete("/users/{user_id}/events/{event_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_user_event(
-    event_id: str,
-    user_id: str = Depends(get_current_user)
+    user_id: str,
+    event_id: str
 ):
     """Delete user event"""
     try:
@@ -442,10 +431,10 @@ async def delete_user_event(
 
 # Conflict Detection Endpoints
 
-@app.post("/users/me/conflicts", response_model=List[EventConflictResponse])
+@app.post("/users/{user_id}/conflicts", response_model=List[EventConflictResponse])
 async def detect_conflicts(
-    request: ConflictDetectionRequest,
-    user_id: str = Depends(get_current_user)
+    user_id: str,
+    request: ConflictDetectionRequest
 ):
     """Detect conflicts between user events and fetched events"""
     try:

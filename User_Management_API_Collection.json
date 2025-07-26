@@ -2,10 +2,17 @@
 	"info": {
 		"_postman_id": "user-management-api-collection",
 		"name": "User Management API Collection",
-		"description": "Complete API collection for User Management System with event conflict detection",
+		"description": "Complete API collection for User Management System with event conflict detection (No Authentication)",
 		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
 		"_exporter_id": "user-management-api"
 	},
+	"variable": [
+		{
+			"key": "user_id",
+			"value": "user_12345",
+			"type": "string"
+		}
+	],
 	"item": [
 		{
 			"name": "Health Check",
@@ -62,20 +69,20 @@
 								"value": "application/json"
 							}
 						],
-										"body": {
-					"mode": "raw",
-					"raw": "{\n  \"username\": \"testuser\",\n  \"email\": \"test@example.com\",\n  \"firebase_uid\": \"firebase_uid_12345\",\n  \"interests\": [\"music\", \"bangalore_news\", \"traffic\"]\n}"
-				},
-				"url": {
-					"raw": "{{base_url}}/users",
-					"host": [
-						"{{base_url}}"
-					],
-					"path": [
-						"users"
-					]
-				},
-				"description": "Create a new user account with Firebase Auth"
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"username\": \"testuser\",\n  \"email\": \"test@example.com\",\n  \"interests\": [\"music\", \"bangalore_news\", \"traffic\"]\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/users",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"users"
+							]
+						},
+						"description": "Create a new user account without authentication"
 					},
 					"response": [
 						{
@@ -90,7 +97,7 @@
 								],
 								"body": {
 									"mode": "raw",
-									"raw": "{\n  \"username\": \"testuser\",\n  \"email\": \"test@example.com\",\n  \"password\": \"password123\",\n  \"interests\": [\"music\", \"bangalore_news\", \"traffic\"]\n}"
+									"raw": "{\n  \"username\": \"testuser\",\n  \"email\": \"test@example.com\",\n  \"interests\": [\"music\", \"bangalore_news\", \"traffic\"]\n}"
 								},
 								"url": {
 									"raw": "{{base_url}}/users",
@@ -108,10 +115,10 @@
 								}
 							],
 							"cookie": [],
-							"body": "{\n  \"user_id\": \"user_12345\",\n  \"username\": \"testuser\",\n  \"email\": \"test@example.com\",\n  \"firebase_uid\": \"firebase_uid_12345\",\n  \"interests\": [\"music\", \"bangalore_news\", \"traffic\"],\n  \"created_at\": \"2025-07-27T01:30:00Z\",\n  \"message\": \"User created successfully\"\n}"
+							"body": "{\n  \"user_id\": \"user_12345\",\n  \"username\": \"testuser\",\n  \"email\": \"test@example.com\",\n  \"interests\": [\"music\", \"bangalore_news\", \"traffic\"],\n  \"created_at\": \"2025-07-27T01:30:00Z\",\n  \"message\": \"User created successfully\"\n}"
 						},
 						{
-							"name": "Error Response - Email Already Exists",
+							"name": "Error Response - User Already Exists",
 							"originalRequest": {
 								"method": "POST",
 								"header": [
@@ -122,7 +129,7 @@
 								],
 								"body": {
 									"mode": "raw",
-									"raw": "{\n  \"username\": \"testuser\",\n  \"email\": \"test@example.com\",\n  \"password\": \"password123\",\n  \"interests\": [\"music\", \"bangalore_news\", \"traffic\"]\n}"
+									"raw": "{\n  \"username\": \"existinguser\",\n  \"email\": \"existing@example.com\",\n  \"interests\": [\"music\", \"bangalore_news\", \"traffic\"]\n}"
 								},
 								"url": {
 									"raw": "{{base_url}}/users",
@@ -130,8 +137,8 @@
 									"path": ["users"]
 								}
 							},
-							"status": "Conflict",
-							"code": 409,
+							"status": "Bad Request",
+							"code": 400,
 							"_postman_previewlanguage": "json",
 							"header": [
 								{
@@ -140,100 +147,7 @@
 								}
 							],
 							"cookie": [],
-							"body": "{\n  \"detail\": \"Email already registered\"\n}"
-						}
-					]
-				},
-				{
-					"name": "Login User",
-					"request": {
-						"method": "POST",
-						"header": [
-							{
-								"key": "Content-Type",
-								"value": "application/json"
-							}
-						],
-						"body": {
-							"mode": "raw",
-							"raw": "{\n  \"email\": \"test@example.com\",\n  \"password\": \"password123\"\n}"
-						},
-						"url": {
-							"raw": "{{base_url}}/users/login",
-							"host": [
-								"{{base_url}}"
-							],
-							"path": [
-								"users",
-								"login"
-							]
-						},
-						"description": "Authenticate user and get JWT token"
-					},
-					"response": [
-						{
-							"name": "Success Response",
-							"originalRequest": {
-								"method": "POST",
-								"header": [
-									{
-										"key": "Content-Type",
-										"value": "application/json"
-									}
-								],
-								"body": {
-									"mode": "raw",
-									"raw": "{\n  \"email\": \"test@example.com\",\n  \"password\": \"password123\"\n}"
-								},
-								"url": {
-									"raw": "{{base_url}}/users/login",
-									"host": ["{{base_url}}"],
-									"path": ["users", "login"]
-								}
-							},
-							"status": "OK",
-							"code": 200,
-							"_postman_previewlanguage": "json",
-							"header": [
-								{
-									"key": "Content-Type",
-									"value": "application/json"
-								}
-							],
-							"cookie": [],
-							"body": "{\n  \"access_token\": \"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...\",\n  \"token_type\": \"bearer\",\n  \"expires_in\": 3600,\n  \"user_id\": \"user_12345\",\n  \"username\": \"testuser\",\n  \"email\": \"test@example.com\",\n  \"message\": \"Login successful\"\n}"
-						},
-						{
-							"name": "Error Response - Invalid Credentials",
-							"originalRequest": {
-								"method": "POST",
-								"header": [
-									{
-										"key": "Content-Type",
-										"value": "application/json"
-									}
-								],
-								"body": {
-									"mode": "raw",
-									"raw": "{\n  \"email\": \"test@example.com\",\n  \"password\": \"wrongpassword\"\n}"
-								},
-								"url": {
-									"raw": "{{base_url}}/users/login",
-									"host": ["{{base_url}}"],
-									"path": ["users", "login"]
-								}
-							},
-							"status": "Unauthorized",
-							"code": 401,
-							"_postman_previewlanguage": "json",
-							"header": [
-								{
-									"key": "Content-Type",
-									"value": "application/json"
-								}
-							],
-							"cookie": [],
-							"body": "{\n  \"detail\": \"Invalid email or password\"\n}"
+							"body": "{\n  \"detail\": \"User with this email already exists\"\n}"
 						}
 					]
 				},
@@ -241,39 +155,29 @@
 					"name": "Get User Profile",
 					"request": {
 						"method": "GET",
-						"header": [
-							{
-								"key": "Authorization",
-								"value": "Bearer {{auth_token}}"
-							}
-						],
+						"header": [],
 						"url": {
-							"raw": "{{base_url}}/users/me",
+							"raw": "{{base_url}}/users/{{user_id}}",
 							"host": [
 								"{{base_url}}"
 							],
 							"path": [
 								"users",
-								"me"
+								"{{user_id}}"
 							]
 						},
-						"description": "Get current user's profile information"
+						"description": "Get user's profile information by user ID"
 					},
 					"response": [
 						{
 							"name": "Success Response",
 							"originalRequest": {
 								"method": "GET",
-								"header": [
-									{
-										"key": "Authorization",
-										"value": "Bearer {{auth_token}}"
-									}
-								],
+								"header": [],
 								"url": {
-									"raw": "{{base_url}}/users/me",
+									"raw": "{{base_url}}/users/{{user_id}}",
 									"host": ["{{base_url}}"],
-									"path": ["users", "me"]
+									"path": ["users", "{{user_id}}"]
 								}
 							},
 							"status": "OK",
@@ -286,21 +190,21 @@
 								}
 							],
 							"cookie": [],
-							"body": "{\n  \"user_id\": \"user_12345\",\n  \"username\": \"testuser\",\n  \"email\": \"test@example.com\",\n  \"interests\": [\"music\", \"bangalore_news\", \"traffic\"],\n  \"home_location\": {\n    \"name\": \"Koramangala\",\n    \"latitude\": 12.9352,\n    \"longitude\": 77.6245,\n    \"address\": \"Koramangala, Bangalore\"\n  },\n  \"work_location\": {\n    \"name\": \"Electronic City\",\n    \"latitude\": 12.8458,\n    \"longitude\": 77.6658,\n    \"address\": \"Electronic City, Bangalore\"\n  },\n  \"created_at\": \"2025-07-27T01:30:00Z\",\n  \"updated_at\": \"2025-07-27T01:35:00Z\"\n}"
+							"body": "{\n  \"user_id\": \"user_12345\",\n  \"username\": \"testuser\",\n  \"email\": \"test@example.com\",\n  \"interests\": [\"music\", \"bangalore_news\", \"traffic\"],\n  \"home_location\": {\n    \"name\": \"Koramangala\",\n    \"address\": \"Koramangala, Bangalore\"\n  },\n  \"work_location\": {\n    \"name\": \"Electronic City\",\n    \"address\": \"Electronic City, Bangalore\"\n  },\n  \"created_at\": \"2025-07-27T01:30:00Z\",\n  \"updated_at\": \"2025-07-27T01:35:00Z\"\n}"
 						},
 						{
-							"name": "Error Response - Unauthorized",
+							"name": "Error Response - User Not Found",
 							"originalRequest": {
 								"method": "GET",
 								"header": [],
 								"url": {
-									"raw": "{{base_url}}/users/me",
+									"raw": "{{base_url}}/users/nonexistent",
 									"host": ["{{base_url}}"],
-									"path": ["users", "me"]
+									"path": ["users", "nonexistent"]
 								}
 							},
-							"status": "Unauthorized",
-							"code": 401,
+							"status": "Not Found",
+							"code": 404,
 							"_postman_previewlanguage": "json",
 							"header": [
 								{
@@ -309,7 +213,7 @@
 								}
 							],
 							"cookie": [],
-							"body": "{\n  \"detail\": \"Not authenticated\"\n}"
+							"body": "{\n  \"detail\": \"User not found\"\n}"
 						}
 					]
 				},
@@ -321,27 +225,23 @@
 							{
 								"key": "Content-Type",
 								"value": "application/json"
-							},
-							{
-								"key": "Authorization",
-								"value": "Bearer {{auth_token}}"
 							}
 						],
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"interests\": [\"music\", \"bangalore_news\", \"traffic\", \"business\"],\n  \"home_location\": {\n    \"name\": \"Koramangala\",\n    \"latitude\": 12.9352,\n    \"longitude\": 77.6245,\n    \"address\": \"Koramangala, Bangalore\"\n  },\n  \"work_location\": {\n    \"name\": \"Electronic City\",\n    \"latitude\": 12.8458,\n    \"longitude\": 77.6658,\n    \"address\": \"Electronic City, Bangalore\"\n  }\n}"
+							"raw": "{\n  \"interests\": [\"music\", \"bangalore_news\", \"traffic\", \"business\"],\n  \"home_location\": {\n    \"name\": \"Koramangala\",\n    \"address\": \"Koramangala, Bangalore\"\n  },\n  \"work_location\": {\n    \"name\": \"Electronic City\",\n    \"address\": \"Electronic City, Bangalore\"\n  }\n}"
 						},
 						"url": {
-							"raw": "{{base_url}}/users/me",
+							"raw": "{{base_url}}/users/{{user_id}}",
 							"host": [
 								"{{base_url}}"
 							],
 							"path": [
 								"users",
-								"me"
+								"{{user_id}}"
 							]
 						},
-						"description": "Update current user's profile information"
+						"description": "Update user's profile information by user ID"
 					},
 					"response": [
 						{
@@ -352,20 +252,16 @@
 									{
 										"key": "Content-Type",
 										"value": "application/json"
-									},
-									{
-										"key": "Authorization",
-										"value": "Bearer {{auth_token}}"
 									}
 								],
 								"body": {
 									"mode": "raw",
-									"raw": "{\n  \"interests\": [\"music\", \"bangalore_news\", \"traffic\", \"business\"],\n  \"home_location\": {\n    \"name\": \"Koramangala\",\n    \"latitude\": 12.9352,\n    \"longitude\": 77.6245,\n    \"address\": \"Koramangala, Bangalore\"\n  },\n  \"work_location\": {\n    \"name\": \"Electronic City\",\n    \"latitude\": 12.8458,\n    \"longitude\": 77.6658,\n    \"address\": \"Electronic City, Bangalore\"\n  }\n}"
+									"raw": "{\n  \"interests\": [\"music\", \"bangalore_news\", \"traffic\", \"business\"],\n  \"home_location\": {\n    \"name\": \"Koramangala\",\n    \"address\": \"Koramangala, Bangalore\"\n  },\n  \"work_location\": {\n    \"name\": \"Electronic City\",\n    \"address\": \"Electronic City, Bangalore\"\n  }\n}"
 								},
 								"url": {
-									"raw": "{{base_url}}/users/me",
+									"raw": "{{base_url}}/users/{{user_id}}",
 									"host": ["{{base_url}}"],
-									"path": ["users", "me"]
+									"path": ["users", "{{user_id}}"]
 								}
 							},
 							"status": "OK",
@@ -378,7 +274,7 @@
 								}
 							],
 							"cookie": [],
-							"body": "{\n  \"user_id\": \"user_12345\",\n  \"username\": \"testuser\",\n  \"email\": \"test@example.com\",\n  \"interests\": [\"music\", \"bangalore_news\", \"traffic\", \"business\"],\n  \"home_location\": {\n    \"name\": \"Koramangala\",\n    \"latitude\": 12.9352,\n    \"longitude\": 77.6245,\n    \"address\": \"Koramangala, Bangalore\"\n  },\n  \"work_location\": {\n    \"name\": \"Electronic City\",\n    \"latitude\": 12.8458,\n    \"longitude\": 77.6658,\n    \"address\": \"Electronic City, Bangalore\"\n  },\n  \"updated_at\": \"2025-07-27T01:40:00Z\",\n  \"message\": \"Profile updated successfully\"\n}"
+							"body": "{\n  \"user_id\": \"user_12345\",\n  \"username\": \"testuser\",\n  \"email\": \"test@example.com\",\n  \"interests\": [\"music\", \"bangalore_news\", \"traffic\", \"business\"],\n  \"home_location\": {\n    \"name\": \"Koramangala\",\n    \"address\": \"Koramangala, Bangalore\"\n  },\n  \"work_location\": {\n    \"name\": \"Electronic City\",\n    \"address\": \"Electronic City, Bangalore\"\n  },\n  \"created_at\": \"2025-07-27T01:30:00Z\",\n  \"updated_at\": \"2025-07-27T01:40:00Z\"\n}"
 						}
 					]
 				},
@@ -386,57 +282,41 @@
 					"name": "Delete User Account",
 					"request": {
 						"method": "DELETE",
-						"header": [
-							{
-								"key": "Authorization",
-								"value": "Bearer {{auth_token}}"
-							}
-						],
+						"header": [],
 						"url": {
-							"raw": "{{base_url}}/users/me",
+							"raw": "{{base_url}}/users/{{user_id}}",
 							"host": [
 								"{{base_url}}"
 							],
 							"path": [
 								"users",
-								"me"
+								"{{user_id}}"
 							]
 						},
-						"description": "Delete current user account and all associated data"
+						"description": "Delete user account and all associated data by user ID"
 					},
 					"response": [
 						{
 							"name": "Success Response",
 							"originalRequest": {
 								"method": "DELETE",
-								"header": [
-									{
-										"key": "Authorization",
-										"value": "Bearer {{auth_token}}"
-									}
-								],
+								"header": [],
 								"url": {
-									"raw": "{{base_url}}/users/me",
+									"raw": "{{base_url}}/users/{{user_id}}",
 									"host": ["{{base_url}}"],
-									"path": ["users", "me"]
+									"path": ["users", "{{user_id}}"]
 								}
 							},
-							"status": "OK",
-							"code": 200,
+							"status": "No Content",
+							"code": 204,
 							"_postman_previewlanguage": "json",
-							"header": [
-								{
-									"key": "Content-Type",
-									"value": "application/json"
-								}
-							],
+							"header": [],
 							"cookie": [],
-							"body": "{\n  \"message\": \"User account deleted successfully\",\n  \"deleted_at\": \"2025-07-27T01:45:00Z\"\n}"
+							"body": ""
 						}
 					]
 				}
-			],
-			"description": "User account management endpoints"
+			]
 		},
 		{
 			"name": "User Events",
@@ -449,24 +329,20 @@
 							{
 								"key": "Content-Type",
 								"value": "application/json"
-							},
-							{
-								"key": "Authorization",
-								"value": "Bearer {{auth_token}}"
 							}
 						],
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"title\": \"Team Meeting\",\n  \"description\": \"Weekly team standup meeting\",\n  \"event_type\": \"meeting\",\n  \"start_time\": \"2025-07-27T10:00:00\",\n  \"end_time\": \"2025-07-27T11:00:00\",\n  \"source_location\": {\n    \"name\": \"Home\",\n    \"latitude\": 12.9352,\n    \"longitude\": 77.6245,\n    \"address\": \"Koramangala, Bangalore\"\n  },\n  \"destination_location\": {\n    \"name\": \"Office\",\n    \"latitude\": 12.8458,\n    \"longitude\": 77.6658,\n    \"address\": \"Electronic City, Bangalore\"\n  },\n  \"is_recurring\": true,\n  \"recurrence_pattern\": \"weekly\"\n}"
+							"raw": "{\n  \"title\": \"Team Meeting\",\n  \"description\": \"Weekly team sync meeting\",\n  \"event_type\": \"meeting\",\n  \"start_time\": \"2025-07-27T10:00:00Z\",\n  \"end_time\": \"2025-07-27T11:00:00Z\",\n  \"source_location\": {\n    \"name\": \"Home\",\n    \"address\": \"Koramangala, Bangalore\"\n  },\n  \"destination_location\": {\n    \"name\": \"Office\",\n    \"address\": \"Electronic City, Bangalore\"\n  },\n  \"is_recurring\": true,\n  \"recurrence_pattern\": \"weekly\"\n}"
 						},
 						"url": {
-							"raw": "{{base_url}}/users/me/events",
+							"raw": "{{base_url}}/users/{{user_id}}/events",
 							"host": [
 								"{{base_url}}"
 							],
 							"path": [
 								"users",
-								"me",
+								"{{user_id}}",
 								"events"
 							]
 						},
@@ -481,20 +357,16 @@
 									{
 										"key": "Content-Type",
 										"value": "application/json"
-									},
-									{
-										"key": "Authorization",
-										"value": "Bearer {{auth_token}}"
 									}
 								],
 								"body": {
 									"mode": "raw",
-									"raw": "{\n  \"title\": \"Team Meeting\",\n  \"description\": \"Weekly team standup meeting\",\n  \"event_type\": \"meeting\",\n  \"start_time\": \"2025-07-27T10:00:00\",\n  \"end_time\": \"2025-07-27T11:00:00\",\n  \"source_location\": {\n    \"name\": \"Home\",\n    \"latitude\": 12.9352,\n    \"longitude\": 77.6245,\n    \"address\": \"Koramangala, Bangalore\"\n  },\n  \"destination_location\": {\n    \"name\": \"Office\",\n    \"latitude\": 12.8458,\n    \"longitude\": 77.6658,\n    \"address\": \"Electronic City, Bangalore\"\n  },\n  \"is_recurring\": true,\n  \"recurrence_pattern\": \"weekly\"\n}"
+									"raw": "{\n  \"title\": \"Team Meeting\",\n  \"description\": \"Weekly team sync meeting\",\n  \"event_type\": \"meeting\",\n  \"start_time\": \"2025-07-27T10:00:00Z\",\n  \"end_time\": \"2025-07-27T11:00:00Z\",\n  \"source_location\": {\n    \"name\": \"Home\",\n    \"address\": \"Koramangala, Bangalore\"\n  },\n  \"destination_location\": {\n    \"name\": \"Office\",\n    \"address\": \"Electronic City, Bangalore\"\n  },\n  \"is_recurring\": true,\n  \"recurrence_pattern\": \"weekly\"\n}"
 								},
 								"url": {
-									"raw": "{{base_url}}/users/me/events",
+									"raw": "{{base_url}}/users/{{user_id}}/events",
 									"host": ["{{base_url}}"],
-									"path": ["users", "me", "events"]
+									"path": ["users", "{{user_id}}", "events"]
 								}
 							},
 							"status": "Created",
@@ -507,7 +379,7 @@
 								}
 							],
 							"cookie": [],
-							"body": "{\n  \"event_id\": \"event_67890\",\n  \"title\": \"Team Meeting\",\n  \"description\": \"Weekly team standup meeting\",\n  \"event_type\": \"meeting\",\n  \"start_time\": \"2025-07-27T10:00:00\",\n  \"end_time\": \"2025-07-27T11:00:00\",\n  \"source_location\": {\n    \"name\": \"Home\",\n    \"latitude\": 12.9352,\n    \"longitude\": 77.6245,\n    \"address\": \"Koramangala, Bangalore\"\n  },\n  \"destination_location\": {\n    \"name\": \"Office\",\n    \"latitude\": 12.8458,\n    \"longitude\": 77.6658,\n    \"address\": \"Electronic City, Bangalore\"\n  },\n  \"is_recurring\": true,\n  \"recurrence_pattern\": \"weekly\",\n  \"created_at\": \"2025-07-27T01:50:00Z\",\n  \"message\": \"Event created successfully\"\n}"
+							"body": "{\n  \"event_id\": \"event_12345\",\n  \"title\": \"Team Meeting\",\n  \"description\": \"Weekly team sync meeting\",\n  \"event_type\": \"meeting\",\n  \"start_time\": \"2025-07-27T10:00:00Z\",\n  \"end_time\": \"2025-07-27T11:00:00Z\",\n  \"source_location\": {\n    \"name\": \"Home\",\n    \"address\": \"Koramangala, Bangalore\"\n  },\n  \"destination_location\": {\n    \"name\": \"Office\",\n    \"address\": \"Electronic City, Bangalore\"\n  },\n  \"is_recurring\": true,\n  \"recurrence_pattern\": \"weekly\",\n  \"created_at\": \"2025-07-27T01:30:00Z\",\n  \"updated_at\": \"2025-07-27T01:30:00Z\"\n}"
 						}
 					]
 				},
@@ -515,20 +387,15 @@
 					"name": "Get User Events",
 					"request": {
 						"method": "GET",
-						"header": [
-							{
-								"key": "Authorization",
-								"value": "Bearer {{auth_token}}"
-							}
-						],
+						"header": [],
 						"url": {
-							"raw": "{{base_url}}/users/me/events",
+							"raw": "{{base_url}}/users/{{user_id}}/events",
 							"host": [
 								"{{base_url}}"
 							],
 							"path": [
 								"users",
-								"me",
+								"{{user_id}}",
 								"events"
 							]
 						},
@@ -539,16 +406,11 @@
 							"name": "Success Response",
 							"originalRequest": {
 								"method": "GET",
-								"header": [
-									{
-										"key": "Authorization",
-										"value": "Bearer {{auth_token}}"
-									}
-								],
+								"header": [],
 								"url": {
-									"raw": "{{base_url}}/users/me/events",
+									"raw": "{{base_url}}/users/{{user_id}}/events",
 									"host": ["{{base_url}}"],
-									"path": ["users", "me", "events"]
+									"path": ["users", "{{user_id}}", "events"]
 								}
 							},
 							"status": "OK",
@@ -561,7 +423,7 @@
 								}
 							],
 							"cookie": [],
-							"body": "[\n  {\n    \"event_id\": \"event_67890\",\n    \"title\": \"Team Meeting\",\n    \"description\": \"Weekly team standup meeting\",\n    \"event_type\": \"meeting\",\n    \"start_time\": \"2025-07-27T10:00:00\",\n    \"end_time\": \"2025-07-27T11:00:00\",\n    \"source_location\": {\n      \"name\": \"Home\",\n      \"latitude\": 12.9352,\n      \"longitude\": 77.6245,\n      \"address\": \"Koramangala, Bangalore\"\n    },\n    \"destination_location\": {\n      \"name\": \"Office\",\n      \"latitude\": 12.8458,\n      \"longitude\": 77.6658,\n      \"address\": \"Electronic City, Bangalore\"\n    },\n    \"is_recurring\": true,\n    \"recurrence_pattern\": \"weekly\",\n    \"created_at\": \"2025-07-27T01:50:00Z\"\n  },\n  {\n    \"event_id\": \"event_67891\",\n    \"title\": \"Client Meeting\",\n    \"description\": \"Meeting with new client\",\n    \"event_type\": \"meeting\",\n    \"start_time\": \"2025-07-28T14:00:00\",\n    \"end_time\": \"2025-07-28T15:00:00\",\n    \"source_location\": {\n      \"name\": \"Office\",\n      \"latitude\": 12.8458,\n      \"longitude\": 77.6658,\n      \"address\": \"Electronic City, Bangalore\"\n    },\n    \"destination_location\": {\n      \"name\": \"Client Office\",\n      \"latitude\": 12.9716,\n      \"longitude\": 77.5946,\n      \"address\": \"MG Road, Bangalore\"\n    },\n    \"is_recurring\": false,\n    \"recurrence_pattern\": null,\n    \"created_at\": \"2025-07-27T02:00:00Z\"\n  }\n]"
+							"body": "[\n  {\n    \"event_id\": \"event_12345\",\n    \"title\": \"Team Meeting\",\n    \"description\": \"Weekly team sync meeting\",\n    \"event_type\": \"meeting\",\n    \"start_time\": \"2025-07-27T10:00:00Z\",\n    \"end_time\": \"2025-07-27T11:00:00Z\",\n    \"source_location\": {\n      \"name\": \"Home\",\n      \"address\": \"Koramangala, Bangalore\"\n    },\n    \"destination_location\": {\n      \"name\": \"Office\",\n      \"address\": \"Electronic City, Bangalore\"\n    },\n    \"is_recurring\": true,\n    \"recurrence_pattern\": \"weekly\",\n    \"created_at\": \"2025-07-27T01:30:00Z\",\n    \"updated_at\": \"2025-07-27T01:30:00Z\"\n  }\n]"
 						}
 					]
 				},
@@ -569,20 +431,15 @@
 					"name": "Get User Events with Date Filter",
 					"request": {
 						"method": "GET",
-						"header": [
-							{
-								"key": "Authorization",
-								"value": "Bearer {{auth_token}}"
-							}
-						],
+						"header": [],
 						"url": {
-							"raw": "{{base_url}}/users/me/events?start_date=2025-07-27&end_date=2025-07-28",
+							"raw": "{{base_url}}/users/{{user_id}}/events?start_date=2025-07-27&end_date=2025-07-28",
 							"host": [
 								"{{base_url}}"
 							],
 							"path": [
 								"users",
-								"me",
+								"{{user_id}}",
 								"events"
 							],
 							"query": [
@@ -603,16 +460,11 @@
 							"name": "Success Response",
 							"originalRequest": {
 								"method": "GET",
-								"header": [
-									{
-										"key": "Authorization",
-										"value": "Bearer {{auth_token}}"
-									}
-								],
+								"header": [],
 								"url": {
-									"raw": "{{base_url}}/users/me/events?start_date=2025-07-27&end_date=2025-07-28",
+									"raw": "{{base_url}}/users/{{user_id}}/events?start_date=2025-07-27&end_date=2025-07-28",
 									"host": ["{{base_url}}"],
-									"path": ["users", "me", "events"],
+									"path": ["users", "{{user_id}}", "events"],
 									"query": [
 										{
 											"key": "start_date",
@@ -635,7 +487,7 @@
 								}
 							],
 							"cookie": [],
-							"body": "[\n  {\n    \"event_id\": \"event_67890\",\n    \"title\": \"Team Meeting\",\n    \"description\": \"Weekly team standup meeting\",\n    \"event_type\": \"meeting\",\n    \"start_time\": \"2025-07-27T10:00:00\",\n    \"end_time\": \"2025-07-27T11:00:00\",\n    \"source_location\": {\n      \"name\": \"Home\",\n      \"latitude\": 12.9352,\n      \"longitude\": 77.6245,\n      \"address\": \"Koramangala, Bangalore\"\n    },\n    \"destination_location\": {\n      \"name\": \"Office\",\n      \"latitude\": 12.8458,\n      \"longitude\": 77.6658,\n      \"address\": \"Electronic City, Bangalore\"\n    },\n    \"is_recurring\": true,\n    \"recurrence_pattern\": \"weekly\",\n    \"created_at\": \"2025-07-27T01:50:00Z\"\n  },\n  {\n    \"event_id\": \"event_67891\",\n    \"title\": \"Client Meeting\",\n    \"description\": \"Meeting with new client\",\n    \"event_type\": \"meeting\",\n    \"start_time\": \"2025-07-28T14:00:00\",\n    \"end_time\": \"2025-07-28T15:00:00\",\n    \"source_location\": {\n      \"name\": \"Office\",\n      \"latitude\": 12.8458,\n      \"longitude\": 77.6658,\n      \"address\": \"Electronic City, Bangalore\"\n    },\n    \"destination_location\": {\n      \"name\": \"Client Office\",\n      \"latitude\": 12.9716,\n      \"longitude\": 77.5946,\n      \"address\": \"MG Road, Bangalore\"\n    },\n    \"is_recurring\": false,\n    \"recurrence_pattern\": null,\n    \"created_at\": \"2025-07-27T02:00:00Z\"\n  }\n]"
+							"body": "[\n  {\n    \"event_id\": \"event_12345\",\n    \"title\": \"Team Meeting\",\n    \"description\": \"Weekly team sync meeting\",\n    \"event_type\": \"meeting\",\n    \"start_time\": \"2025-07-27T10:00:00Z\",\n    \"end_time\": \"2025-07-27T11:00:00Z\",\n    \"source_location\": {\n      \"name\": \"Home\",\n      \"address\": \"Koramangala, Bangalore\"\n    },\n    \"destination_location\": {\n      \"name\": \"Office\",\n      \"address\": \"Electronic City, Bangalore\"\n    },\n    \"is_recurring\": true,\n    \"recurrence_pattern\": \"weekly\",\n    \"created_at\": \"2025-07-27T01:30:00Z\",\n    \"updated_at\": \"2025-07-27T01:30:00Z\"\n  }\n]"
 						}
 					]
 				},
@@ -643,41 +495,31 @@
 					"name": "Get Specific User Event",
 					"request": {
 						"method": "GET",
-						"header": [
-							{
-								"key": "Authorization",
-								"value": "Bearer {{auth_token}}"
-							}
-						],
+						"header": [],
 						"url": {
-							"raw": "{{base_url}}/users/me/events/{{event_id}}",
+							"raw": "{{base_url}}/users/{{user_id}}/events/{{event_id}}",
 							"host": [
 								"{{base_url}}"
 							],
 							"path": [
 								"users",
-								"me",
+								"{{user_id}}",
 								"events",
 								"{{event_id}}"
 							]
 						},
-						"description": "Get a specific user event by ID"
+						"description": "Get specific user event by event ID"
 					},
 					"response": [
 						{
 							"name": "Success Response",
 							"originalRequest": {
 								"method": "GET",
-								"header": [
-									{
-										"key": "Authorization",
-										"value": "Bearer {{auth_token}}"
-									}
-								],
+								"header": [],
 								"url": {
-									"raw": "{{base_url}}/users/me/events/{{event_id}}",
+									"raw": "{{base_url}}/users/{{user_id}}/events/{{event_id}}",
 									"host": ["{{base_url}}"],
-									"path": ["users", "me", "events", "{{event_id}}"]
+									"path": ["users", "{{user_id}}", "events", "{{event_id}}"]
 								}
 							},
 							"status": "OK",
@@ -690,22 +532,17 @@
 								}
 							],
 							"cookie": [],
-							"body": "{\n  \"event_id\": \"event_67890\",\n  \"title\": \"Team Meeting\",\n  \"description\": \"Weekly team standup meeting\",\n  \"event_type\": \"meeting\",\n  \"start_time\": \"2025-07-27T10:00:00\",\n  \"end_time\": \"2025-07-27T11:00:00\",\n  \"source_location\": {\n    \"name\": \"Home\",\n    \"latitude\": 12.9352,\n    \"longitude\": 77.6245,\n    \"address\": \"Koramangala, Bangalore\"\n  },\n  \"destination_location\": {\n    \"name\": \"Office\",\n    \"latitude\": 12.8458,\n    \"longitude\": 77.6658,\n    \"address\": \"Electronic City, Bangalore\"\n  },\n  \"is_recurring\": true,\n  \"recurrence_pattern\": \"weekly\",\n  \"created_at\": \"2025-07-27T01:50:00Z\"\n}"
+							"body": "{\n  \"event_id\": \"event_12345\",\n  \"title\": \"Team Meeting\",\n  \"description\": \"Weekly team sync meeting\",\n  \"event_type\": \"meeting\",\n  \"start_time\": \"2025-07-27T10:00:00Z\",\n  \"end_time\": \"2025-07-27T11:00:00Z\",\n  \"source_location\": {\n    \"name\": \"Home\",\n    \"address\": \"Koramangala, Bangalore\"\n  },\n  \"destination_location\": {\n    \"name\": \"Office\",\n    \"address\": \"Electronic City, Bangalore\"\n  },\n  \"is_recurring\": true,\n  \"recurrence_pattern\": \"weekly\",\n  \"created_at\": \"2025-07-27T01:30:00Z\",\n  \"updated_at\": \"2025-07-27T01:30:00Z\"\n}"
 						},
 						{
 							"name": "Error Response - Event Not Found",
 							"originalRequest": {
 								"method": "GET",
-								"header": [
-									{
-										"key": "Authorization",
-										"value": "Bearer {{auth_token}}"
-									}
-								],
+								"header": [],
 								"url": {
-									"raw": "{{base_url}}/users/me/events/nonexistent",
+									"raw": "{{base_url}}/users/{{user_id}}/events/nonexistent",
 									"host": ["{{base_url}}"],
-									"path": ["users", "me", "events", "nonexistent"]
+									"path": ["users", "{{user_id}}", "events", "nonexistent"]
 								}
 							},
 							"status": "Not Found",
@@ -730,60 +567,102 @@
 							{
 								"key": "Content-Type",
 								"value": "application/json"
-							},
-							{
-								"key": "Authorization",
-								"value": "Bearer {{auth_token}}"
 							}
 						],
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"title\": \"Updated Team Meeting\",\n  \"description\": \"Updated weekly team standup meeting\"\n}"
+							"raw": "{\n  \"title\": \"Updated Team Meeting\",\n  \"description\": \"Updated weekly team sync meeting\",\n  \"start_time\": \"2025-07-27T11:00:00Z\",\n  \"end_time\": \"2025-07-27T12:00:00Z\"\n}"
 						},
 						"url": {
-							"raw": "{{base_url}}/users/me/events/{{event_id}}",
+							"raw": "{{base_url}}/users/{{user_id}}/events/{{event_id}}",
 							"host": [
 								"{{base_url}}"
 							],
 							"path": [
 								"users",
-								"me",
+								"{{user_id}}",
 								"events",
 								"{{event_id}}"
 							]
 						},
-						"description": "Update a specific user event"
+						"description": "Update specific user event"
 					},
-					"response": []
+					"response": [
+						{
+							"name": "Success Response",
+							"originalRequest": {
+								"method": "PUT",
+								"header": [
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"title\": \"Updated Team Meeting\",\n  \"description\": \"Updated weekly team sync meeting\",\n  \"start_time\": \"2025-07-27T11:00:00Z\",\n  \"end_time\": \"2025-07-27T12:00:00Z\"\n}"
+								},
+								"url": {
+									"raw": "{{base_url}}/users/{{user_id}}/events/{{event_id}}",
+									"host": ["{{base_url}}"],
+									"path": ["users", "{{user_id}}", "events", "{{event_id}}"]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"event_id\": \"event_12345\",\n  \"title\": \"Updated Team Meeting\",\n  \"description\": \"Updated weekly team sync meeting\",\n  \"event_type\": \"meeting\",\n  \"start_time\": \"2025-07-27T11:00:00Z\",\n  \"end_time\": \"2025-07-27T12:00:00Z\",\n  \"source_location\": {\n    \"name\": \"Home\",\n    \"address\": \"Koramangala, Bangalore\"\n  },\n  \"destination_location\": {\n    \"name\": \"Office\",\n    \"address\": \"Electronic City, Bangalore\"\n  },\n  \"is_recurring\": true,\n  \"recurrence_pattern\": \"weekly\",\n  \"created_at\": \"2025-07-27T01:30:00Z\",\n  \"updated_at\": \"2025-07-27T01:45:00Z\"\n}"
+						}
+					]
 				},
 				{
 					"name": "Delete User Event",
 					"request": {
 						"method": "DELETE",
-						"header": [
-							{
-								"key": "Authorization",
-								"value": "Bearer {{auth_token}}"
-							}
-						],
+						"header": [],
 						"url": {
-							"raw": "{{base_url}}/users/me/events/{{event_id}}",
+							"raw": "{{base_url}}/users/{{user_id}}/events/{{event_id}}",
 							"host": [
 								"{{base_url}}"
 							],
 							"path": [
 								"users",
-								"me",
+								"{{user_id}}",
 								"events",
 								"{{event_id}}"
 							]
 						},
-						"description": "Delete a specific user event"
+						"description": "Delete specific user event"
 					},
-					"response": []
+					"response": [
+						{
+							"name": "Success Response",
+							"originalRequest": {
+								"method": "DELETE",
+								"header": [],
+								"url": {
+									"raw": "{{base_url}}/users/{{user_id}}/events/{{event_id}}",
+									"host": ["{{base_url}}"],
+									"path": ["users", "{{user_id}}", "events", "{{event_id}}"]
+								}
+							},
+							"status": "No Content",
+							"code": 204,
+							"_postman_previewlanguage": "json",
+							"header": [],
+							"cookie": [],
+							"body": ""
+						}
+					]
 				}
-			],
-			"description": "User event management endpoints"
+			]
 		},
 		{
 			"name": "Fetched Events",
@@ -803,9 +682,33 @@
 								"fetched"
 							]
 						},
-						"description": "Get all events fetched from external sources"
+						"description": "Get all fetched events from external sources"
 					},
-					"response": []
+					"response": [
+						{
+							"name": "Success Response",
+							"originalRequest": {
+								"method": "GET",
+								"header": [],
+								"url": {
+									"raw": "{{base_url}}/events/fetched",
+									"host": ["{{base_url}}"],
+									"path": ["events", "fetched"]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json"
+								}
+							],
+							"cookie": [],
+							"body": "[\n  {\n    \"event_id\": \"fetched_12345\",\n    \"title\": \"Bangalore Tech Summit 2025\",\n    \"description\": \"Annual technology conference in Bangalore\",\n    \"source\": \"allevents\",\n    \"category\": \"technology\",\n    \"start_time\": \"2025-08-15T09:00:00Z\",\n    \"end_time\": \"2025-08-15T18:00:00Z\",\n    \"location\": {\n      \"name\": \"Bangalore Palace\",\n      \"address\": \"Bangalore Palace, Bangalore\"\n    },\n    \"url\": \"https://example.com/event\",\n    \"fetched_at\": \"2025-07-27T01:30:00Z\"\n  }\n]"
+						}
+					]
 				},
 				{
 					"name": "Get Fetched Events by Category",
@@ -813,7 +716,7 @@
 						"method": "GET",
 						"header": [],
 						"url": {
-							"raw": "{{base_url}}/events/fetched?category=events",
+							"raw": "{{base_url}}/events/fetched?category=technology",
 							"host": [
 								"{{base_url}}"
 							],
@@ -824,13 +727,43 @@
 							"query": [
 								{
 									"key": "category",
-									"value": "events"
+									"value": "technology"
 								}
 							]
 						},
 						"description": "Get fetched events filtered by category"
 					},
-					"response": []
+					"response": [
+						{
+							"name": "Success Response",
+							"originalRequest": {
+								"method": "GET",
+								"header": [],
+								"url": {
+									"raw": "{{base_url}}/events/fetched?category=technology",
+									"host": ["{{base_url}}"],
+									"path": ["events", "fetched"],
+									"query": [
+										{
+											"key": "category",
+											"value": "technology"
+										}
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json"
+								}
+							],
+							"cookie": [],
+							"body": "[\n  {\n    \"event_id\": \"fetched_12345\",\n    \"title\": \"Bangalore Tech Summit 2025\",\n    \"description\": \"Annual technology conference in Bangalore\",\n    \"source\": \"allevents\",\n    \"category\": \"technology\",\n    \"start_time\": \"2025-08-15T09:00:00Z\",\n    \"end_time\": \"2025-08-15T18:00:00Z\",\n    \"location\": {\n      \"name\": \"Bangalore Palace\",\n      \"address\": \"Bangalore Palace, Bangalore\"\n    },\n    \"url\": \"https://example.com/event\",\n    \"fetched_at\": \"2025-07-27T01:30:00Z\"\n  }\n]"
+						}
+					]
 				},
 				{
 					"name": "Get Fetched Events by Date Range",
@@ -838,7 +771,7 @@
 						"method": "GET",
 						"header": [],
 						"url": {
-							"raw": "{{base_url}}/events/fetched?start_date=2025-07-27&end_date=2025-07-28",
+							"raw": "{{base_url}}/events/fetched?start_date=2025-08-15&end_date=2025-08-16",
 							"host": [
 								"{{base_url}}"
 							],
@@ -849,20 +782,53 @@
 							"query": [
 								{
 									"key": "start_date",
-									"value": "2025-07-27"
+									"value": "2025-08-15"
 								},
 								{
 									"key": "end_date",
-									"value": "2025-07-28"
+									"value": "2025-08-16"
 								}
 							]
 						},
 						"description": "Get fetched events within date range"
 					},
-					"response": []
+					"response": [
+						{
+							"name": "Success Response",
+							"originalRequest": {
+								"method": "GET",
+								"header": [],
+								"url": {
+									"raw": "{{base_url}}/events/fetched?start_date=2025-08-15&end_date=2025-08-16",
+									"host": ["{{base_url}}"],
+									"path": ["events", "fetched"],
+									"query": [
+										{
+											"key": "start_date",
+											"value": "2025-08-15"
+										},
+										{
+											"key": "end_date",
+											"value": "2025-08-16"
+										}
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json"
+								}
+							],
+							"cookie": [],
+							"body": "[\n  {\n    \"event_id\": \"fetched_12345\",\n    \"title\": \"Bangalore Tech Summit 2025\",\n    \"description\": \"Annual technology conference in Bangalore\",\n    \"source\": \"allevents\",\n    \"category\": \"technology\",\n    \"start_time\": \"2025-08-15T09:00:00Z\",\n    \"end_time\": \"2025-08-15T18:00:00Z\",\n    \"location\": {\n      \"name\": \"Bangalore Palace\",\n      \"address\": \"Bangalore Palace, Bangalore\"\n    },\n    \"url\": \"https://example.com/event\",\n    \"fetched_at\": \"2025-07-27T01:30:00Z\"\n  }\n]"
+						}
+					]
 				}
-			],
-			"description": "Events fetched from external sources (Agent-3 service)"
+			]
 		},
 		{
 			"name": "Conflict Detection",
@@ -875,10 +841,6 @@
 							{
 								"key": "Content-Type",
 								"value": "application/json"
-							},
-							{
-								"key": "Authorization",
-								"value": "Bearer {{auth_token}}"
 							}
 						],
 						"body": {
@@ -886,59 +848,54 @@
 							"raw": "{\n  \"date\": \"2025-07-27\"\n}"
 						},
 						"url": {
-							"raw": "{{base_url}}/users/me/conflicts",
+							"raw": "{{base_url}}/users/{{user_id}}/conflicts",
 							"host": [
 								"{{base_url}}"
 							],
 							"path": [
 								"users",
-								"me",
+								"{{user_id}}",
 								"conflicts"
 							]
 						},
-						"description": "Detect conflicts between user events and fetched events"
+						"description": "Detect conflicts between user events and fetched events for a specific date"
 					},
-					"response": []
+					"response": [
+						{
+							"name": "Success Response",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"date\": \"2025-07-27\"\n}"
+								},
+								"url": {
+									"raw": "{{base_url}}/users/{{user_id}}/conflicts",
+									"host": ["{{base_url}}"],
+									"path": ["users", "{{user_id}}", "conflicts"]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json"
+								}
+							],
+							"cookie": [],
+							"body": "[\n  {\n    \"conflict_id\": \"conflict_12345\",\n    \"user_event\": {\n      \"event_id\": \"event_12345\",\n      \"title\": \"Team Meeting\",\n      \"description\": \"Weekly team sync meeting\",\n      \"event_type\": \"meeting\",\n      \"start_time\": \"2025-07-27T10:00:00Z\",\n      \"end_time\": \"2025-07-27T11:00:00Z\",\n      \"source_location\": {\n        \"name\": \"Home\",\n        \"address\": \"Koramangala, Bangalore\"\n      },\n      \"destination_location\": {\n        \"name\": \"Office\",\n        \"address\": \"Electronic City, Bangalore\"\n      },\n      \"is_recurring\": true,\n      \"recurrence_pattern\": \"weekly\",\n      \"created_at\": \"2025-07-27T01:30:00Z\",\n      \"updated_at\": \"2025-07-27T01:30:00Z\"\n    },\n    \"fetched_event\": {\n      \"event_id\": \"fetched_12345\",\n      \"title\": \"Bangalore Tech Summit 2025\",\n      \"description\": \"Annual technology conference in Bangalore\",\n      \"source\": \"allevents\",\n      \"category\": \"technology\",\n      \"start_time\": \"2025-08-15T09:00:00Z\",\n      \"end_time\": \"2025-08-15T18:00:00Z\",\n      \"location\": {\n        \"name\": \"Bangalore Palace\",\n        \"address\": \"Bangalore Palace, Bangalore\"\n      },\n      \"url\": \"https://example.com/event\",\n      \"fetched_at\": \"2025-07-27T01:30:00Z\"\n    },\n    \"conflict_type\": \"time_overlap\",\n    \"severity\": \"medium\",\n    \"description\": \"Time conflict detected between user event and fetched event\",\n    \"suggested_resolution\": \"Consider rescheduling the team meeting to avoid conflict with the tech summit\",\n    \"detected_at\": \"2025-07-27T01:30:00Z\"\n  }\n]"
+						}
+					]
 				}
-			],
-			"description": "Conflict detection between user events and city events"
-		}
-	],
-	"event": [
-		{
-			"listen": "prerequest",
-			"script": {
-				"type": "text/javascript",
-				"exec": [
-					""
-				]
-			}
-		},
-		{
-			"listen": "test",
-			"script": {
-				"type": "text/javascript",
-				"exec": [
-					""
-				]
-			}
-		}
-	],
-	"variable": [
-		{
-			"key": "base_url",
-			"value": "http://localhost:8002",
-			"type": "string"
-		},
-		{
-			"key": "firebase_uid",
-			"value": "firebase_uid_12345",
-			"type": "string"
-		},
-		{
-			"key": "event_id",
-			"value": "",
-			"type": "string"
+			]
 		}
 	]
 } 
