@@ -445,175 +445,124 @@ async def delete_travel_notification(notification_id: str):
         raise HTTPException(status_code=500, detail=str(e))
 
 # Travel Planning Endpoints
-@app.post("/api/v1/travel/plan", response_model=TravelPlanResponse)
-async def create_travel_plan(request: TravelPlanRequest):
-    """Create a comprehensive travel plan with user events and conflict detection"""
+@app.post("/api/v1/travel/plan")
+async def create_travel_plan(user_id: str):
+    """Simple travel planning - get user events and call travel agent for each event"""
     try:
-        logger.info(f"Creating travel plan for user {request.user_id}")
-        logger.info(f"Route: {request.source} → {request.destination}")
-        logger.info(f"Start time: {request.start_time}")
-        
-        # Initialize user database
-        user_db = UserDatabase()
-        
-        # Get user events if requested
-        user_events = []
-        if request.include_user_events:
-            user_events = user_db.get_user_events(request.user_id)
-            logger.info(f"Found {len(user_events)} user events")
-        
-        # Get conflict events if requested
-        conflict_events = []
-        if request.include_conflict_events and CONFLICT_DETECTOR_AVAILABLE:
-            detector = get_conflict_detector()
-            if detector:
-                # Get conflicts for this user
-                user_conflicts = [n for n in detector.notification_history 
-                                if n.user_id == request.user_id]
-                conflict_events = [
-                    {
-                        "title": c.conflict_type,
-                        "location": c.location,
-                        "severity": c.severity,
-                        "message": c.message,
-                        "event_type": "conflict"
-                    } for c in user_conflicts
-                ]
-                logger.info(f"Found {len(conflict_events)} conflict events")
-        
-        # Create travel request
-        from agents.travel_planning_agent import TravelRequest
-        travel_request = TravelRequest(
-            source=request.source,
-            destination=request.destination,
-            start_time=request.start_time,
-            events=request.custom_events
-        )
-        
-        # Get travel plan
-        from agents.travel_planning_agent import travel_agent
-        travel_plan = travel_agent.plan_journey(travel_request)
-        
-        # Generate plan ID
-        plan_id = f"plan_{request.user_id}_{int(time.time())}"
-        
-        # Convert user events to travel event format
-        user_events_formatted = []
-        for event in user_events:
-            user_events_formatted.append({
-                "title": event.title,
-                "location": event.location or "Unknown",
-                "event_type": event.event_type,
-                "start_time": event.start_time.isoformat() if event.start_time else "",
-                "end_time": event.end_time.isoformat() if event.end_time else "",
-                "description": event.description,
-                "source": "user_event"
-            })
-        
-        response = TravelPlanResponse(
-            plan_id=plan_id,
-            user_id=request.user_id,
-            source=travel_plan.source,
-            destination=travel_plan.destination,
-            departure_time=travel_plan.departure_time,
-            arrival_time=travel_plan.arrival_time,
-            travel_duration=travel_plan.travel_duration,
-            route_summary=travel_plan.route_summary,
-            weather_conditions=travel_plan.weather_conditions,
-            events_along_route=travel_plan.events_along_route,
-            user_events_considered=user_events_formatted,
-            conflict_events_detected=conflict_events,
-            recommendations=travel_plan.recommendations,
-            timeline=travel_plan.timeline,
-            total_score=travel_plan.total_score,
-            created_at=datetime.now().isoformat(),
-            status="success"
-        )
-        
-        logger.info(f"Travel plan created successfully: {plan_id}")
-        return response
-        
-    except Exception as e:
-        logger.error(f"Error creating travel plan: {e}")
-        return TravelPlanResponse(
-            plan_id="",
-            user_id=request.user_id,
-            source=request.source,
-            destination=request.destination,
-            departure_time="TBD",
-            arrival_time="TBD",
-            travel_duration="TBD",
-            route_summary="Plan creation failed",
-            weather_conditions={"error": str(e)},
-            events_along_route=[],
-            user_events_considered=[],
-            conflict_events_detected=[],
-            recommendations=["Please try again or contact support"],
-            timeline=[],
-            total_score=0.0,
-            created_at=datetime.now().isoformat(),
-            status="error",
-            error=str(e)
-        )
-
-@app.get("/api/v1/travel/plan/{plan_id}", response_model=TravelPlanResponse)
-async def get_travel_plan(plan_id: str):
-    """Get a specific travel plan by ID"""
-    try:
-        # For now, return error since we don't have persistent storage
-        # In a real implementation, this would query a database
-        raise HTTPException(status_code=404, detail="Travel plan not found - storage not implemented")
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error getting travel plan: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-@app.get("/api/v1/travel/plans/user/{user_id}", response_model=List[TravelPlanResponse])
-async def get_user_travel_plans(user_id: str, limit: int = 10):
-    """Get all travel plans for a user"""
-    try:
-        # For now, return empty list since we don't have persistent storage
-        # In a real implementation, this would query a database
-        return []
-        
-    except Exception as e:
-        logger.error(f"Error getting user travel plans: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-@app.get("/api/v1/travel/user-events/{user_id}")
-async def get_user_events_for_travel(user_id: str):
-    """Get all user events that could affect travel planning"""
-    try:
+        # Get user events for this user
         user_db = UserDatabase()
         user_events = user_db.get_user_events(user_id)
-        
-        events_formatted = []
+
+        travel_plans = []
+
+        # For each user event, call plan_journey
         for event in user_events:
-            events_formatted.append({
-                "event_id": event.event_id,
-                "title": event.title,
-                "description": event.description,
-                "event_type": event.event_type,
-                "start_time": event.start_time.isoformat() if event.start_time else None,
-                "end_time": event.end_time.isoformat() if event.end_time else None,
-                "location": event.location,
-                "source_location": event.source_location,
-                "destination_location": event.destination_location,
-                "created_at": event.created_at.isoformat()
+            # Get source and destination from the event
+            source = event.source_location.address if event.source_location else "Unknown"
+            destination = event.destination_location.address if event.destination_location else "Unknown"
+
+            # Create travel request for this event
+            from agents.travel_planning_agent import TravelRequest
+            travel_request = TravelRequest(
+                source=source,
+                destination=destination,
+                start_time=event.start_time.isoformat() if event.start_time else "2025-08-15 14:00:00",
+                events=[f"{event.title} at {destination}"]
+            )
+
+            # Call travel agent plan_journey function for this event
+            from agents.travel_planning_agent import travel_agent
+            travel_plan = travel_agent.plan_journey(travel_request)
+
+            # Use the travel plan as returned by the agent
+            travel_plans.append({
+                "event_title": event.title,
+                "source": source,
+                "destination": destination,
+                "start_time": event.start_time.isoformat() if event.start_time else "2025-08-15 14:00:00",
+                "travel_plan": travel_plan
             })
-        
+
+        # Create overall summary using LLM
+        overall_summary = _create_overall_summary(travel_plans, user_id)
+
         return {
+            "status": "success",
             "user_id": user_id,
-            "total_events": len(events_formatted),
-            "events": events_formatted,
-            "timestamp": datetime.now().isoformat()
+            "total_events": len(user_events),
+            "overall_summary": overall_summary,
+            "travel_plans": travel_plans
         }
+
+    except Exception as e:
+        return {
+            "status": "error",
+            "error": str(e)
+        }
+
+def _create_overall_summary(travel_plans: list, user_id: str) -> str:
+    """Create an overall summary using LLM for all travel plans"""
+    try:
+        from langchain_google_genai import ChatGoogleGenerativeAI
+        from config import Config
+        
+        # Initialize LLM
+        llm = ChatGoogleGenerativeAI(
+            model="gemini-1.5-flash",
+            google_api_key=Config.GOOGLE_API_KEY,
+            temperature=0.7,
+            max_tokens=300
+        )
+        
+        # Create summary of all travel plans
+        plans_summary = []
+        for i, plan in enumerate(travel_plans, 1):
+            travel_plan = plan['travel_plan']
+            duration = travel_plan.travel_duration
+            weather = travel_plan.weather_conditions
+            events_count = len(travel_plan.events_along_route)
+            
+            # Simple summary for each plan
+            plan_summary = f"Event {i} ({plan['event_title']}): {duration} travel time"
+            if weather and 'condition' in weather:
+                plan_summary += f", {weather['condition']} weather"
+            if events_count > 0:
+                plan_summary += f", {events_count} events detected"
+            else:
+                plan_summary += ", no events"
+            
+            plans_summary.append(plan_summary)
+        
+        all_plans_text = "\n".join(plans_summary)
+        
+        # Create prompt for LLM
+        prompt = f"""
+You are a morning travel assistant greeting the user. Create a friendly morning message about how their day is going to look.
+
+Travel Plans:
+{all_plans_text}
+
+Create a morning greeting (2-3 sentences) that:
+
+1. Starts with "Good morning!" 
+2. Tells them if their day is going as planned or if there are concerns
+3. If everything is normal: "Your day is going as planned, no major travel concerns. You can proceed with your schedule."
+4. If there are events/traffic issues: "There are some travel concerns today. Check the detailed alerts below for specific information."
+5. Keep it positive and reassuring
+6. Make it sound like a morning message they'd receive every day
+
+Focus on the overall day outlook, not specific event details.
+"""
+        
+        # Get LLM response
+        response = llm.invoke(prompt)
+        return response.content.strip()
         
     except Exception as e:
-        logger.error(f"Error getting user events: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        # Fallback summary
+        total_events = len(travel_plans)
+        return f"Good morning! You have {total_events} events planned today. Your day is going as planned, no major travel concerns. You can proceed with your schedule."
+
 
 @app.post("/api/v1/service/start")
 async def start_service(background_tasks: BackgroundTasks):

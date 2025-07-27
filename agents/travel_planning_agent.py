@@ -81,7 +81,7 @@ Your task is to create comprehensive travel plans by analyzing:
 1. You are given a source and destination, and a start time.
 2. Try to use weather forecast to get the weather at the destination, and at the source.
 3. Events happening along the routes, fetch locations between source and destination.
-4. Use Tools for findind reasonable events in the fetched_events database.
+4. Use Tools for finding reasonable events in the fetched_events database.
 4. Optimal departure timing
 
 AVAILABLE TOOLS:
@@ -89,6 +89,17 @@ AVAILABLE TOOLS:
 
 TOOL NAMES:
 {tool_names}
+
+CRITICAL: You MUST follow this EXACT format for every response:
+
+Question: {input}
+Thought: I need to think about what information is required
+Action: tool_name
+Action Input: input_for_tool
+Observation: result_from_tool
+... (repeat Thought/Action/Action Input/Observation as needed)
+Thought: I now have enough information to answer
+Final Answer: comprehensive_response
 
 CRITICAL WORKFLOW - FOLLOW EXACTLY:
 1. Use get_route_planning ONCE to get route information
@@ -102,16 +113,23 @@ IMPORTANT RULES:
 - Do NOT repeat the same tool
 - After using all tools, provide Final Answer
 - Format: List[locations] for search_route_events
+- If no events are found, explicitly state "No significant events found" and provide normal travel recommendations
+- Always provide departure time recommendations based on traffic analysis
+- NEVER generate mock data or fake responses
+- ALWAYS use the actual tools to get real data
 
 OUTPUT FORMAT:
 Final Answer: Comprehensive travel plan with:
 - Route: [distance, duration, traffic condition]
 - Weather: [conditions at destination]
-- Events: [list of events found along route]
+- Events: [list of events found along route OR "No significant events found"]
 - Time Recommendation: [start early/start after based on traffic and events]
+- Additional Recommendations: [specific advice for this journey]
 
-Current request: {input}
-{agent_scratchpad}"""
+Begin!
+
+Question: {input}
+Thought: {agent_scratchpad}"""
         )
         
         # Create ReAct agent
@@ -389,16 +407,74 @@ Focus on how the conflict events will affect travel time and suggest optimal dep
         """Parse agent response into structured TravelPlan"""
         
         try:
-            # Extract key information from response
-            departure_time = self._extract_departure_time(response)
-            arrival_time = self._extract_arrival_time(response)
-            travel_duration = self._extract_travel_duration(response)
-            route_summary = self._extract_route_summary(response)
-            weather = self._extract_weather_info(response)
-            events = self._extract_events_info(response)
-            recommendations = self._extract_recommendations(response)
-            timeline = self._extract_timeline(response)
-            total_score = self._calculate_plan_score(response)
+            # Extract data directly from tool outputs in the response
+            route_data = self._extract_route_data_from_response(response)
+            weather_data = self._extract_weather_data_from_response(response)
+            events_data = self._extract_events_data_from_response(response)
+            traffic_data = self._extract_traffic_data_from_response(response)
+            
+            # Build travel plan from extracted data
+            departure_time = self._calculate_departure_time(request.start_time, traffic_data)
+            arrival_time = self._calculate_arrival_time(departure_time, route_data)
+            travel_duration = route_data.get('duration', {}).get('text', 'TBD') if route_data else 'TBD'
+            route_summary = route_data.get('route_summary', 'Route details available') if route_data else 'Route details available'
+            
+            # Build weather conditions
+            weather_conditions = {}
+            if weather_data:
+                if 'daily_forecasts' in weather_data and weather_data['daily_forecasts']:
+                    today_forecast = weather_data['daily_forecasts'][0]
+                    weather_conditions = {
+                        'temperature': f"{today_forecast.get('temperature', {}).get('min', 'N/A')}°C - {today_forecast.get('temperature', {}).get('max', 'N/A')}°C",
+                        'condition': today_forecast.get('weather', 'Unknown'),
+                        'description': today_forecast.get('description', 'Unknown'),
+                        'humidity': f"{today_forecast.get('humidity', 'N/A')}%",
+                        'wind_speed': f"{today_forecast.get('wind_speed', 'N/A')} m/s"
+                    }
+            
+            # Build events list
+            events_along_route = []
+            if events_data and events_data.get('grouped_events'):
+                for impact_level, events in events_data['grouped_events'].items():
+                    for event in events:
+                        events_along_route.append({
+                            'event': event.get('event', 'Unknown event'),
+                            'impact': impact_level,
+                            'time_impact': event.get('time_impact', 'Unknown'),
+                            'location': event.get('location', 'Unknown')
+                        })
+            
+            # Build recommendations
+            recommendations = []
+            if traffic_data:
+                traffic_condition = traffic_data.get('traffic_condition', 'normal')
+                if traffic_condition in ['heavy', 'moderate']:
+                    recommendations.append("🚗 Start early due to traffic conditions")
+                else:
+                    recommendations.append("✅ Normal traffic conditions expected")
+            
+            if weather_data:
+                recommendations.append("🌤️ Check weather conditions before departure")
+            
+            if not events_along_route:
+                recommendations.append("📱 No significant events detected along your route")
+            
+            recommendations.extend([
+                "⏰ Plan for standard travel time",
+                "🚗 Consider alternative routes if needed",
+                "📱 Monitor real-time traffic updates during travel"
+            ])
+            
+            # Build timeline
+            timeline = []
+            if departure_time != "TBD" and arrival_time != "TBD":
+                timeline = [
+                    {"time": departure_time, "action": f"Depart from {request.source}"},
+                    {"time": arrival_time, "action": f"Arrive at {request.destination}"}
+                ]
+            
+            # Calculate score based on data completeness
+            total_score = self._calculate_plan_score_from_data(route_data, weather_data, events_data, traffic_data)
             
             travel_plan = TravelPlan(
                 source=request.source,
@@ -407,8 +483,8 @@ Focus on how the conflict events will affect travel time and suggest optimal dep
                 arrival_time=arrival_time,
                 travel_duration=travel_duration,
                 route_summary=route_summary,
-                weather_conditions=weather,
-                events_along_route=events,
+                weather_conditions=weather_conditions,
+                events_along_route=events_along_route,
                 recommendations=recommendations,
                 timeline=timeline,
                 total_score=total_score
@@ -417,119 +493,239 @@ Focus on how the conflict events will affect travel time and suggest optimal dep
             return travel_plan
             
         except Exception as e:
-            return self._create_fallback_plan(request, "Response parsing error")
+            print(f"Error parsing agent response: {e}")
+            return self._create_fallback_plan(request, f"Response parsing error: {str(e)}")
     
-    def _extract_departure_time(self, response: str) -> str:
-        """Extract recommended departure time"""
-        match = re.search(r'depart(?:ure)?\s*(?:time)?[:\s]*(\d{1,2}:\d{2})', response, re.IGNORECASE)
-        return match.group(1) if match else "TBD"
+    def _extract_route_data_from_response(self, response: str) -> Dict[str, Any]:
+        """Extract route data from agent response"""
+        try:
+            # Look for route planning tool output
+            import json
+            route_pattern = r'get_route_planning.*?(\{.*?\})'
+            match = re.search(route_pattern, response, re.DOTALL)
+            if match:
+                route_json = match.group(1)
+                return json.loads(route_json)
+        except Exception as e:
+            print(f"Error extracting route data: {e}")
+        return {}
     
-    def _extract_arrival_time(self, response: str) -> str:
-        """Extract estimated arrival time"""
-        match = re.search(r'arriv(?:al)?\s*(?:time)?[:\s]*(\d{1,2}:\d{2})', response, re.IGNORECASE)
-        return match.group(1) if match else "TBD"
+    def _extract_weather_data_from_response(self, response: str) -> Dict[str, Any]:
+        """Extract weather data from agent response"""
+        try:
+            # Look for weather forecast tool output
+            import json
+            weather_pattern = r'get_weather_forecast.*?(\{.*?\})'
+            match = re.search(weather_pattern, response, re.DOTALL)
+            if match:
+                weather_json = match.group(1)
+                return json.loads(weather_json)
+        except Exception as e:
+            print(f"Error extracting weather data: {e}")
+        return {}
     
-    def _extract_travel_duration(self, response: str) -> str:
-        """Extract travel duration"""
-        match = re.search(r'(\d+\s*(?:hours?|hrs?|mins?|minutes?))', response, re.IGNORECASE)
-        return match.group(1) if match else "TBD"
+    def _extract_events_data_from_response(self, response: str) -> Dict[str, Any]:
+        """Extract events data from agent response"""
+        try:
+            # Look for route events tool output
+            import json
+            events_pattern = r'fetch_route_events.*?(\{.*?\})'
+            match = re.search(events_pattern, response, re.DOTALL)
+            if match:
+                events_json = match.group(1)
+                return json.loads(events_json)
+        except Exception as e:
+            print(f"Error extracting events data: {e}")
+        return {}
     
-    def _extract_route_summary(self, response: str) -> str:
-        """Extract route summary"""
-        # Look for route information
-        lines = response.split('\n')
-        for line in lines:
-            if any(keyword in line.lower() for keyword in ['route', 'via', 'highway', 'road']):
-                return line.strip()
-        return "Route details available"
+    def _extract_traffic_data_from_response(self, response: str) -> Dict[str, Any]:
+        """Extract traffic data from agent response"""
+        try:
+            # Look for traffic analysis tool output
+            import json
+            traffic_pattern = r'analyze_traffic_conditions.*?(\{.*?\})'
+            match = re.search(traffic_pattern, response, re.DOTALL)
+            if match:
+                traffic_json = match.group(1)
+                return json.loads(traffic_json)
+        except Exception as e:
+            print(f"Error extracting traffic data: {e}")
+        return {}
     
-    def _extract_weather_info(self, response: str) -> Dict[str, Any]:
-        """Extract weather information"""
-        weather_info = {}
-        
-        # Extract temperature
-        temp_match = re.search(r'(\d+)°C', response)
-        if temp_match:
-            weather_info['temperature'] = f"{temp_match.group(1)}°C"
-        
-        # Extract weather condition
-        conditions = ['sunny', 'cloudy', 'rainy', 'partly cloudy', 'clear']
-        for condition in conditions:
-            if condition in response.lower():
-                weather_info['condition'] = condition.title()
-                break
-        
-        return weather_info
+    def _calculate_departure_time(self, start_time: str, traffic_data: Dict[str, Any]) -> str:
+        """Calculate recommended departure time based on traffic"""
+        try:
+            from datetime import datetime, timedelta
+            # Parse start time
+            start_dt = datetime.fromisoformat(start_time.replace('Z', '+00:00'))
+            
+            # Get route duration from traffic data
+            duration_minutes = traffic_data.get('traffic_duration_minutes', 30)
+            
+            # Calculate departure time (arrive 10 minutes early)
+            arrival_time = start_dt - timedelta(minutes=10)
+            departure_time = arrival_time - timedelta(minutes=duration_minutes)
+            
+            return departure_time.strftime("%H:%M")
+        except Exception as e:
+            print(f"Error calculating departure time: {e}")
+            return "TBD"
     
-    def _extract_events_info(self, response: str) -> List[Dict[str, Any]]:
-        """Extract events information"""
-        events = []
-        
-        # Look for event patterns in response
-        event_patterns = [
-            r'(\w+\s+event[^.]*)',
-            r'(\w+\s+conference[^.]*)',
-            r'(\w+\s+festival[^.]*)',
-            r'(\w+\s+concert[^.]*)'
-        ]
-        
-        for pattern in event_patterns:
-            matches = re.findall(pattern, response, re.IGNORECASE)
-            for match in matches:
-                events.append({
-                    "title": match.strip(),
-                    "impact": "medium",
-                    "location": "Along route"
-                })
-        
-        return events
+    def _calculate_arrival_time(self, departure_time: str, route_data: Dict[str, Any]) -> str:
+        """Calculate arrival time based on departure and route duration"""
+        try:
+            if departure_time == "TBD":
+                return "TBD"
+            
+            from datetime import datetime, timedelta
+            # Parse departure time (assuming today's date)
+            today = datetime.now().date()
+            departure_dt = datetime.combine(today, datetime.strptime(departure_time, "%H:%M").time())
+            
+            # Get duration from route data
+            duration_minutes = route_data.get('duration', {}).get('value_minutes', 30)
+            
+            # Calculate arrival time
+            arrival_dt = departure_dt + timedelta(minutes=duration_minutes)
+            
+            return arrival_dt.strftime("%H:%M")
+        except Exception as e:
+            print(f"Error calculating arrival time: {e}")
+            return "TBD"
     
-    def _extract_recommendations(self, response: str) -> List[str]:
-        """Extract recommendations"""
-        recommendations = []
+    def _calculate_plan_score_from_data(self, route_data: Dict[str, Any], weather_data: Dict[str, Any], 
+                                       events_data: Dict[str, Any], traffic_data: Dict[str, Any]) -> float:
+        """Calculate plan score based on data completeness"""
+        score = 0.0
         
-        # Look for recommendation patterns
-        lines = response.split('\n')
-        for line in lines:
-            if any(keyword in line.lower() for keyword in ['recommend', 'suggest', 'advise', 'consider']):
-                recommendations.append(line.strip())
-        
-        return recommendations[:5]  # Limit to top 5
-    
-    def _extract_timeline(self, response: str) -> List[Dict[str, str]]:
-        """Extract timeline information"""
-        timeline = []
-        
-        # Look for time patterns
-        time_pattern = r'(\d{1,2}:\d{2})\s*[-–]\s*(.+)'
-        matches = re.findall(time_pattern, response)
-        
-        for time, activity in matches:
-            timeline.append({
-                "time": time,
-                "activity": activity.strip()
-            })
-        
-        return timeline
-    
-    def _calculate_plan_score(self, response: str) -> float:
-        """Calculate overall plan quality score"""
-        score = 0.5  # Base score
-        
-        # Add points for completeness
-        if 'departure' in response.lower():
-            score += 0.1
-        if 'arrival' in response.lower():
-            score += 0.1
-        if 'weather' in response.lower():
-            score += 0.1
-        if 'event' in response.lower():
-            score += 0.1
-        if 'recommend' in response.lower():
-            score += 0.1
-        
+        if route_data:
+            score += 0.3
+        if weather_data:
+            score += 0.2
+        if events_data:
+            score += 0.2
+        if traffic_data:
+            score += 0.3
+            
         return min(score, 1.0)
     
+    def _create_fallback_plan(self, request: TravelRequest, error_message: str = "") -> TravelPlan:
+        """Create a fallback travel plan when the agent fails or no events are found"""
+        try:
+            # Get basic route information using Google Maps API
+            from real_apis.maps_api import RealGoogleMapsAPI
+            maps_api = RealGoogleMapsAPI()
+            
+            route_data = maps_api.get_directions(request.source, request.destination)
+            
+            # Extract basic route info
+            if route_data.get("api_status") == "success" and route_data.get("routes"):
+                route = route_data["routes"][0]
+                distance = route.get("distance", {}).get("text", "Unknown")
+                duration = route.get("duration", {}).get("text", "Unknown")
+                route_summary = f"Route via {route.get('summary', 'main roads')}"
+            else:
+                distance = "Unknown"
+                duration = "Unknown"
+                route_summary = f"Route from {request.source} to {request.destination}"
+            
+            # Get weather information
+            from real_apis.weather_api import RealWeatherAPI
+            weather_api = RealWeatherAPI()
+            
+            weather_data = weather_api.get_current_weather(request.destination)
+            weather_conditions = {
+                "temperature": weather_data.get("temperature", "Unknown"),
+                "condition": weather_data.get("condition", "Unknown"),
+                "humidity": weather_data.get("humidity", "Unknown")
+            }
+            
+            # Calculate estimated times
+            start_time = datetime.fromisoformat(request.start_time.replace('Z', '+00:00'))
+            
+            # Estimate travel duration (default 45 minutes if not available)
+            if duration != "Unknown":
+                # Parse duration like "45 mins" or "1 hour 30 mins"
+                duration_parts = duration.split()
+                if "hour" in duration:
+                    hours = int(duration_parts[0])
+                    minutes = int(duration_parts[2]) if len(duration_parts) > 2 else 0
+                else:
+                    hours = 0
+                    minutes = int(duration_parts[0])
+                travel_minutes = hours * 60 + minutes
+            else:
+                travel_minutes = 45  # Default estimate
+            
+            departure_time = start_time.strftime("%H:%M")
+            arrival_time = (start_time + timedelta(minutes=travel_minutes)).strftime("%H:%M")
+            travel_duration = f"{travel_minutes} minutes"
+            
+            # Create appropriate recommendations based on whether events were found
+            if "no events" in error_message.lower() or "no significant events" in error_message.lower():
+                recommendations = [
+                    "✅ No significant events detected along your route",
+                    "🚗 Normal traffic conditions expected",
+                    f"⏰ Estimated travel time: {travel_duration}",
+                    "🌤️ Check weather conditions before departure",
+                    "📱 Monitor real-time traffic updates during travel"
+                ]
+            else:
+                recommendations = [
+                    "⚠️ Unable to fetch complete event information",
+                    f"⏰ Estimated travel time: {travel_duration}",
+                    "🌤️ Check weather conditions before departure",
+                    "📱 Monitor real-time traffic updates during travel",
+                    "🔍 Consider checking local event calendars manually"
+                ]
+            
+            # Create timeline
+            timeline = [
+                {"time": departure_time, "activity": f"Depart from {request.source}"},
+                {"time": arrival_time, "activity": f"Arrive at {request.destination}"}
+            ]
+            
+            # Calculate score based on available information
+            score = 0.6  # Base score for fallback plan
+            if distance != "Unknown":
+                score += 0.2
+            if weather_conditions.get("temperature") != "Unknown":
+                score += 0.2
+            
+            return TravelPlan(
+                source=request.source,
+                destination=request.destination,
+                departure_time=departure_time,
+                arrival_time=arrival_time,
+                travel_duration=travel_duration,
+                route_summary=route_summary,
+                weather_conditions=weather_conditions,
+                events_along_route=[],  # Empty list for no events
+                recommendations=recommendations,
+                timeline=timeline,
+                total_score=min(score, 1.0)
+            )
+            
+        except Exception as e:
+            # Ultimate fallback if everything fails
+            return TravelPlan(
+                source=request.source,
+                destination=request.destination,
+                departure_time="TBD",
+                arrival_time="TBD",
+                travel_duration="TBD",
+                route_summary=f"Route from {request.source} to {request.destination}",
+                weather_conditions={"error": "Weather data unavailable"},
+                events_along_route=[],
+                recommendations=[
+                    "⚠️ Unable to generate complete travel plan",
+                    "🔍 Please check route manually",
+                    "📱 Monitor traffic conditions",
+                    "🌤️ Check weather forecast"
+                ],
+                timeline=[],
+                total_score=0.3
+            )
 
 # Initialize the agent
 travel_agent = TravelPlanningAgent()

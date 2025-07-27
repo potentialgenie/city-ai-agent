@@ -128,7 +128,8 @@ class EventSearchTool(BaseTool):
             
             # Search with multiple queries
             for search_query in search_queries:
-                search_results = vector_store.similarity_search(search_query, k=10)
+                search_results = vector_store.search_similar(search_query, k=10)
+                print(search_results)
                 
                 # Filter events by date and location proximity
                 for document, score in search_results:
@@ -164,21 +165,49 @@ class EventSearchTool(BaseTool):
                     unique_events.append(event)
                     seen_locations.add(location)
             
-            events_summary = {
-                "source": source,
-                "destination": destination,
-                "date": date,
-                "original_query": query,
-                "search_strategies_used": len(search_queries),
-                "total_events_found": len(unique_events),
-                "events": unique_events,
-                "search_timestamp": datetime.now().isoformat(),
-                "search_metadata": {
-                    "route_distance_km": route_data.get("routes", [{}])[0].get("distance", {}).get("value_km", 0) if route_data.get("routes") else 0,
-                    "search_radius_km": 5,
-                    "vector_search_queries": search_queries
+            # Check if we found any events
+            if not unique_events:
+                # Provide a meaningful response when no events are found
+                events_summary = {
+                    "source": source,
+                    "destination": destination,
+                    "date": date,
+                    "original_query": query,
+                    "search_strategies_used": len(search_queries),
+                    "total_events_found": 0,
+                    "events": [],
+                    "search_timestamp": datetime.now().isoformat(),
+                    "search_metadata": {
+                        "route_distance_km": route_data.get("routes", [{}])[0].get("distance", {}).get("value_km", 0) if route_data.get("routes") else 0,
+                        "search_radius_km": 5,
+                        "vector_search_queries": search_queries,
+                        "status": "no_events_found",
+                        "message": "No significant events found along the route for the specified date. This indicates normal travel conditions."
+                    },
+                    "recommendations": [
+                        "✅ No significant events detected along your route",
+                        "🚗 Normal traffic conditions expected",
+                        "🌤️ Check weather conditions before departure",
+                        "📱 Monitor real-time traffic updates during travel"
+                    ]
                 }
-            }
+            else:
+                events_summary = {
+                    "source": source,
+                    "destination": destination,
+                    "date": date,
+                    "original_query": query,
+                    "search_strategies_used": len(search_queries),
+                    "total_events_found": len(unique_events),
+                    "events": unique_events,
+                    "search_timestamp": datetime.now().isoformat(),
+                    "search_metadata": {
+                        "route_distance_km": route_data.get("routes", [{}])[0].get("distance", {}).get("value_km", 0) if route_data.get("routes") else 0,
+                        "search_radius_km": 5,
+                        "vector_search_queries": search_queries,
+                        "status": "events_found"
+                    }
+                }
             
             return json.dumps(events_summary, indent=2)
             

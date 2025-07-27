@@ -42,6 +42,7 @@ class RouteEventFetcherTool(BaseTool):
         try:
             # Get vector store
             vector_store = _get_vector_store()
+            print(input)
             
             # Parse input
             parts = input.split('|')
@@ -62,15 +63,40 @@ class RouteEventFetcherTool(BaseTool):
             # Calculate total impact
             total_impact = self._calculate_total_impact(grouped_events)
             
-            result = {
-                "route": f"{source} → {destination}",
-                "travel_date": start_date,
-                "travel_time": start_time,
-                "events_found": len(events),
-                "total_time_impact": total_impact,
-                "grouped_events": grouped_events,
-                "recommendations": self._generate_recommendations(grouped_events, total_impact)
-            }
+            # Check if we found any events
+            if not events:
+                result = {
+                    "route": f"{source} → {destination}",
+                    "travel_date": start_date,
+                    "travel_time": start_time,
+                    "events_found": 0,
+                    "total_time_impact": "0m",
+                    "grouped_events": {
+                        "high_impact": [],
+                        "medium_impact": [],
+                        "low_impact": []
+                    },
+                    "status": "no_events_found",
+                    "message": "No significant events found along the route for the specified date and time.",
+                    "recommendations": [
+                        "✅ No significant events detected along your route",
+                        "🚗 Normal traffic conditions expected",
+                        "⏰ Standard travel time estimates apply",
+                        "🌤️ Check weather conditions before departure",
+                        "📱 Monitor real-time traffic updates during travel"
+                    ]
+                }
+            else:
+                result = {
+                    "route": f"{source} → {destination}",
+                    "travel_date": start_date,
+                    "travel_time": start_time,
+                    "events_found": len(events),
+                    "total_time_impact": total_impact,
+                    "grouped_events": grouped_events,
+                    "status": "events_found",
+                    "recommendations": self._generate_recommendations(grouped_events, total_impact)
+                }
             
             return json.dumps(result, indent=2)
             
@@ -96,7 +122,7 @@ class RouteEventFetcherTool(BaseTool):
             all_events = []
             
             for query in search_queries:
-                results = vector_store.similarity_search(query, k=5)
+                results = vector_store.search_similar(query, k=5)
                 
                 for document, score in results:
                     event_data = document.get("content", "")
