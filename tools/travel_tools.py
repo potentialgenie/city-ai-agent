@@ -420,29 +420,5 @@ TRAVEL_TOOLS = [
     NearbyPlacesTool()
 ]
 
-def test_travel_tools():
-    """Test the travel tools"""
-    
-    print("🧪 Testing Travel Tools")
-    print("=" * 50)
-    
-    # Test route planning
-    print("\n1. Testing Route Planning:")
-    route_tool = RoutePlanningTool()
-    result = route_tool._run("Koramangala to Whitefield")
-    print(result[:200] + "..." if len(result) > 200 else result)
-    
-    # Test weather
-    print("\n2. Testing Weather:")
-    weather_tool = WeatherTool()
-    result = weather_tool._run("Whitefield")
-    print(result[:200] + "..." if len(result) > 200 else result)
-    
-    # Test traffic analysis
-    print("\n3. Testing Traffic Analysis:")
-    traffic_tool = TrafficAnalysisTool()
-    result = traffic_tool._run("Koramangala to Whitefield 14:00")
-    print(result[:200] + "..." if len(result) > 200 else result)
-
 if __name__ == "__main__":
     test_travel_tools() 

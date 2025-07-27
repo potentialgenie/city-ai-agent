@@ -52,7 +52,7 @@ class TravelPlanningAgent:
         
         # Initialize LLM
         self.llm = ChatGoogleGenerativeAI(
-            model="gemini-2.0-flash-exp",
+            model="gemini-1.5-flash",
             google_api_key=Config.GOOGLE_API_KEY,
             temperature=0.1,  # Low temperature for consistent planning
             max_tokens=2000
@@ -67,7 +67,7 @@ class TravelPlanningAgent:
         # Initialize ReAct agent
         self._setup_agent()
         
-        print("🚗 Travel Planning Agent initialized")
+
     
     def _setup_agent(self):
         """Setup the ReAct agent for travel planning"""
@@ -78,9 +78,10 @@ class TravelPlanningAgent:
             template="""You are an expert travel planning assistant for Bangalore city.
 
 Your task is to create comprehensive travel plans by analyzing:
-1. Route planning and traffic conditions
-2. Weather at destination
-3. Events happening along the route
+1. You are given a source and destination, and a start time.
+2. Try to use weather forecast to get the weather at the destination, and at the source.
+3. Events happening along the routes, fetch locations between source and destination.
+4. Use Tools for findind reasonable events in the fetched_events database.
 4. Optimal departure timing
 
 AVAILABLE TOOLS:
@@ -89,31 +90,25 @@ AVAILABLE TOOLS:
 TOOL NAMES:
 {tool_names}
 
-TRAVEL PLANNING WORKFLOW:
-1. Get route information (distance, time, traffic)
-2. Check weather at destination during travel time
-3. Search for events along the route that might affect travel
-4. Analyze how events impact traffic and timing
-5. Provide optimal departure time and recommendations
-6. Create a detailed timeline
+CRITICAL WORKFLOW - FOLLOW EXACTLY:
+1. Use get_route_planning ONCE to get route information
+2. Use get_weather_forecast ONCE to get weather at destination and source
+3. Use search_route_events ONCE to find events along the route
+4. Use analyze_traffic_conditions ONCE to check traffic
+5. Provide Final Answer with comprehensive plan
+
+IMPORTANT RULES:
+- Use each tool EXACTLY ONCE
+- Do NOT repeat the same tool
+- After using all tools, provide Final Answer
+- Format: List[locations] for search_route_events
 
 OUTPUT FORMAT:
-Provide a comprehensive travel plan with:
-- Route details and travel time
-- Weather conditions
-- Events found along the route
-- Impact analysis of events on travel
-- Recommended departure time
-- Timeline with key milestones
-- Specific recommendations
-
-Use this format:
-Thought: Let me analyze this travel request step by step
-Action: tool_name
-Action Input: input_data
-Observation: tool_result
-... (repeat for all needed tools)
-Final Answer: Comprehensive travel plan with all details
+Final Answer: Comprehensive travel plan with:
+- Route: [distance, duration, traffic condition]
+- Weather: [conditions at destination]
+- Events: [list of events found along route]
+- Time Recommendation: [start early/start after based on traffic and events]
 
 Current request: {input}
 {agent_scratchpad}"""
@@ -132,7 +127,7 @@ Current request: {input}
             tools=TRAVEL_TOOLS,
             memory=self.memory,
             verbose=True,
-            max_iterations=8,
+            max_iterations=4,  # Reduced to prevent loops
             handle_parsing_errors=True
         )
     
@@ -147,10 +142,6 @@ Current request: {input}
             TravelPlan with complete journey analysis
         """
         try:
-            print(f"🗺️ Planning journey: {request.source} → {request.destination}")
-            print(f"⏰ Start time: {request.start_time}")
-            print(f"📅 Events: {len(request.events)} events to consider")
-            
             # Create input prompt for the agent
             input_prompt = self._create_planning_prompt(request)
             
@@ -160,19 +151,45 @@ Current request: {input}
             # Parse the result into structured format
             travel_plan = self._parse_agent_response(result["output"], request)
             
-            print(f"✅ Travel plan created successfully")
             return travel_plan
             
         except Exception as e:
-            print(f"❌ Error in travel planning: {e}")
+            return self._create_fallback_plan(request, str(e))
+    
+    def plan_journey_with_conflict_events(self, request: TravelRequest, conflict_events: List[Dict[str, Any]]) -> TravelPlan:
+        """
+        Create a comprehensive travel plan using events from Real-Time Conflict Detector
+        
+        Args:
+            request: TravelRequest with source, destination, start_time
+            conflict_events: List of events from Real-Time Conflict Detector
+            
+        Returns:
+            TravelPlan with complete journey analysis
+        """
+        try:
+            # Create input prompt with conflict events
+            input_prompt = self._create_planning_prompt_with_conflict_events(request, conflict_events)
+            
+            # Execute agent
+            result = self.agent_executor.invoke({"input": input_prompt})
+            
+            # Parse the result into structured format
+            travel_plan = self._parse_agent_response(result["output"], request)
+            
+            # Enhance with conflict events
+            travel_plan.events_along_route = self._merge_conflict_events(travel_plan.events_along_route, conflict_events)
+            
+            return travel_plan
+            
+        except Exception as e:
             return self._create_fallback_plan(request, str(e))
     
     def _create_planning_prompt(self, request: TravelRequest) -> str:
         """Create the planning prompt for the agent"""
         
-        # IMPORTANT: Use the fetch_route_events tool to get events that might affect travel
-        # This tool will search the database for events along the route and estimate time impact
-        # Format: source|destination|start_date|start_time (e.g., "Koramangala|Whitefield|2025-08-15|09:00")
+        # Get intermediate locations between source and destination
+        intermediate_locations = self._get_intermediate_locations(request.source, request.destination)
         
         prompt = f"""
 Create a comprehensive travel plan for this journey:
@@ -181,21 +198,192 @@ Source: {request.source}
 Destination: {request.destination}
 Start Time: {request.start_time}
 
-IMPORTANT: You must search for events along this route using the search_route_events tool.
-Do not rely on any pre-provided events - fetch them from the database.
+CRITICAL INSTRUCTIONS:
+1. Use get_route_planning ONCE to get route information
+2. Use get_weather_forecast ONCE to get weather at destination and source
+3. Use search_route_events ONCE with format: {intermediate_locations}
+4. Use analyze_traffic_conditions ONCE to check traffic
+5. Provide Final Answer with route, weather, events, and time recommendation only
+
+DO NOT repeat any tool. Use each tool exactly once, then provide Final Answer.
+ONLY include time recommendation (start early/start after) based on traffic and events analysis.
+
+The search_route_events tool will fetch events from the database that might affect your travel.
+"""
+        
+        return prompt
+    
+    def _get_intermediate_locations(self, source: str, destination: str) -> List[str]:
+        """Get list of locations between source and destination using Google Maps API"""
+        try:
+            # Use Google Maps API to get route waypoints
+            from real_apis.maps_api import RealGoogleMapsAPI
+            maps_api = RealGoogleMapsAPI()
+            
+            # Get route data from Google Maps
+            route_data = maps_api.get_directions(source, destination)
+            
+            if route_data.get("api_status") == "success" and route_data.get("routes"):
+                route = route_data["routes"][0]
+                waypoints = route.get("waypoints", [])
+                
+                # Extract location names from waypoints
+                locations = [source]
+                for waypoint in waypoints:
+                    if isinstance(waypoint, dict) and "location" in waypoint:
+                        location_name = waypoint["location"].get("name", "")
+                        if location_name:
+                            locations.append(location_name)
+                locations.append(destination)
+                
+                return locations
+            else:
+                # Fallback to predefined routes if API fails
+                return self._get_fallback_locations(source, destination)
+                
+        except Exception as e:
+            # Fallback to predefined routes if API fails
+            return self._get_fallback_locations(source, destination)
+    
+    def _get_fallback_locations(self, source: str, destination: str) -> List[str]:
+        """Fallback method using predefined Bangalore routes"""
+        # Common Bangalore locations and their intermediate points
+        bangalore_routes = {
+            ("Koramangala", "Whitefield"): ["HSR Layout", "Bellandur", "Marathahalli"],
+            ("Koramangala", "Electronic City"): ["HSR Layout", "Bommanahalli", "Electronic City Phase 1"],
+            ("Koramangala", "Airport"): ["HSR Layout", "Bellandur", "Marathahalli", "Hebbal", "Yelahanka"],
+            ("Whitefield", "Electronic City"): ["Marathahalli", "Bommanahalli", "Electronic City Phase 1"],
+            ("Whitefield", "Airport"): ["Marathahalli", "Hebbal", "Yelahanka"],
+            ("Electronic City", "Airport"): ["Bommanahalli", "HSR Layout", "Bellandur", "Marathahalli", "Hebbal", "Yelahanka"],
+            ("Indiranagar", "Koramangala"): ["Domlur", "HSR Layout"],
+            ("Indiranagar", "Whitefield"): ["Domlur", "HSR Layout", "Bellandur", "Marathahalli"],
+            ("Indiranagar", "Electronic City"): ["Domlur", "HSR Layout", "Bommanahalli"],
+            ("Indiranagar", "Airport"): ["Domlur", "HSR Layout", "Bellandur", "Marathahalli", "Hebbal", "Yelahanka"]
+        }
+        
+        # Normalize location names
+        source_norm = source.split(',')[0].strip()
+        dest_norm = destination.split(',')[0].strip()
+        
+        # Check for exact route match
+        route_key = (source_norm, dest_norm)
+        if route_key in bangalore_routes:
+            return bangalore_routes[route_key]
+        
+        # Check reverse route
+        reverse_route_key = (dest_norm, source_norm)
+        if reverse_route_key in bangalore_routes:
+            return list(reversed(bangalore_routes[reverse_route_key]))
+        
+        # Default: return source and destination
+        return [source_norm, dest_norm]
+    
+    def _create_planning_prompt_with_conflict_events(self, request: TravelRequest, conflict_events: List[Dict[str, Any]]) -> str:
+        """Create the planning prompt with events from Real-Time Conflict Detector"""
+        
+        # Format conflict events for the prompt
+        events_text = ""
+        if conflict_events:
+            events_text = "\n\nCONFLICT EVENTS ALONG ROUTE (from Real-Time Conflict Detector):\n"
+            for i, event in enumerate(conflict_events[:10], 1):  # Limit to top 10 events
+                event_title = event.get("title", "Unknown Event")
+                event_location = event.get("location", "Unknown Location")
+                event_impact = event.get("impact_level", "medium")
+                event_type = event.get("event_type", "general")
+                conflict_severity = event.get("conflict_severity", "medium")
+                
+                events_text += f"{i}. {event_title} at {event_location} ({event_type}, impact: {event_impact}, severity: {conflict_severity})\n"
+        
+        prompt = f"""
+Create a comprehensive travel plan for this journey:
+
+Source: {request.source}
+Destination: {request.destination}
+Start Time: {request.start_time}
+
+{events_text}
+
+IMPORTANT: Use the provided conflict events from Real-Time Conflict Detector to analyze travel impact.
+These events have already been identified as conflicts with user schedules, so they are highly relevant.
 
 Please provide:
 1. Route analysis with travel time and traffic conditions
 2. Weather forecast at destination during travel time
-3. Events found along the route using semantic search (MUST use search_route_events tool)
+3. Analysis of conflict events and their impact on travel
 4. Impact analysis of discovered events on traffic and timing
 5. Recommended departure time considering all factors
 6. Detailed timeline with key milestones
 7. Specific recommendations for this journey
 
-Make sure to use the search_route_events tool to find relevant events along the route.
+Focus on how the conflict events will affect travel time and suggest optimal departure times.
 """
         return prompt
+    
+    def _merge_conflict_events(self, existing_events: List[Dict[str, Any]], conflict_events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Merge conflict events with existing events, avoiding duplicates"""
+        merged_events = existing_events.copy()
+        
+        # Add conflict events, avoiding duplicates
+        for conflict_event in conflict_events:
+            # Check if event already exists
+            is_duplicate = False
+            for existing_event in merged_events:
+                if (conflict_event.get("title") == existing_event.get("title") and
+                    conflict_event.get("location") == existing_event.get("location")):
+                    is_duplicate = True
+                    break
+            
+            if not is_duplicate:
+                # Convert conflict event to travel event format
+                travel_event = {
+                    "title": conflict_event.get("title", "Unknown Event"),
+                    "location": conflict_event.get("location", "Unknown Location"),
+                    "event_type": conflict_event.get("event_type", "general"),
+                    "impact_level": conflict_event.get("impact_level", "medium"),
+                    "source": "Real-Time Conflict Detector",
+                    "conflict_severity": conflict_event.get("conflict_severity", "medium"),
+                    "estimated_delay": self._estimate_event_delay(conflict_event),
+                    "description": conflict_event.get("description", ""),
+                    "start_time": conflict_event.get("start_time", ""),
+                    "end_time": conflict_event.get("end_time", "")
+                }
+                merged_events.append(travel_event)
+        
+        return merged_events
+    
+    def _estimate_event_delay(self, event: Dict[str, Any]) -> str:
+        """Estimate travel delay based on event"""
+        impact_level = event.get("impact_level", 2)
+        event_type = event.get("event_type", "general")
+        conflict_severity = event.get("conflict_severity", "medium")
+        
+        # Base delays in minutes
+        base_delays = {
+            "infrastructure": 30,
+            "sports": 45,
+            "cultural": 20,
+            "business": 15,
+            "entertainment": 25,
+            "general": 10
+        }
+        
+        base_delay = base_delays.get(event_type, 15)
+        
+        # Adjust based on impact level and conflict severity
+        severity_multiplier = {
+            "low": 0.5,
+            "medium": 1.0,
+            "high": 1.5,
+            "critical": 2.0
+        }
+        
+        multiplier = severity_multiplier.get(conflict_severity, 1.0)
+        adjusted_delay = base_delay * impact_level * multiplier
+        
+        if adjusted_delay >= 60:
+            return f"{int(adjusted_delay//60)}h {int(adjusted_delay%60)}m"
+        else:
+            return f"{int(adjusted_delay)}m"
     
     def _parse_agent_response(self, response: str, request: TravelRequest) -> TravelPlan:
         """Parse agent response into structured TravelPlan"""
@@ -210,11 +398,9 @@ Make sure to use the search_route_events tool to find relevant events along the 
             events = self._extract_events_info(response)
             recommendations = self._extract_recommendations(response)
             timeline = self._extract_timeline(response)
-            
-            # Calculate overall score
             total_score = self._calculate_plan_score(response)
             
-            return TravelPlan(
+            travel_plan = TravelPlan(
                 source=request.source,
                 destination=request.destination,
                 departure_time=departure_time,
@@ -228,8 +414,9 @@ Make sure to use the search_route_events tool to find relevant events along the 
                 total_score=total_score
             )
             
+            return travel_plan
+            
         except Exception as e:
-            print(f"Warning: Error parsing agent response: {e}")
             return self._create_fallback_plan(request, "Response parsing error")
     
     def _extract_departure_time(self, response: str) -> str:
@@ -343,21 +530,6 @@ Make sure to use the search_route_events tool to find relevant events along the 
         
         return min(score, 1.0)
     
-    def _create_fallback_plan(self, request: TravelRequest, error: str) -> TravelPlan:
-        """Create a fallback plan when agent fails"""
-        return TravelPlan(
-            source=request.source,
-            destination=request.destination,
-            departure_time="TBD",
-            arrival_time="TBD",
-            travel_duration="TBD",
-            route_summary="Route analysis failed",
-            weather_conditions={"error": error},
-            events_along_route=[],
-            recommendations=["Please try again or contact support"],
-            timeline=[],
-            total_score=0.0
-        )
 
 # Initialize the agent
 travel_agent = TravelPlanningAgent()
@@ -373,31 +545,10 @@ def test_travel_agent():
         events=["Tech conference at 16:00", "Dinner reservation at 19:00"]
     )
     
-    print("🧪 Testing Travel Planning Agent")
-    print("=" * 50)
-    
     # Get travel plan
     plan = travel_agent.plan_journey(request)
     
-    # Print results
-    print(f"\n🗺️ Travel Plan:")
-    print(f"From: {plan.source}")
-    print(f"To: {plan.destination}")
-    print(f"Departure: {plan.departure_time}")
-    print(f"Arrival: {plan.arrival_time}")
-    print(f"Duration: {plan.travel_duration}")
-    print(f"Route: {plan.route_summary}")
-    print(f"Weather: {plan.weather_conditions}")
-    print(f"Events: {len(plan.events_along_route)} found")
-    print(f"Score: {plan.total_score:.2f}")
-    
-    print(f"\n📋 Timeline:")
-    for item in plan.timeline:
-        print(f"  {item['time']} - {item['activity']}")
-    
-    print(f"\n💡 Recommendations:")
-    for rec in plan.recommendations:
-        print(f"  • {rec}")
+    return plan
 
 if __name__ == "__main__":
     test_travel_agent() 

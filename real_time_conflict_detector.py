@@ -74,6 +74,10 @@ class RealTimeConflictDetector:
         self.last_run = None
         self.notification_history = []
         
+        # Initialize Travel Planning Agent
+        from agents.travel_planning_agent import TravelPlanningAgent
+        self.travel_agent = TravelPlanningAgent()
+        
         # Initialize notification services
         self._init_notification_services()
     
@@ -129,26 +133,28 @@ class RealTimeConflictDetector:
             start_time = datetime.now()
             logger.info(f"🔄 Starting detection cycle at {start_time}")
             
-            # 1. Detect system-wide conflicts
-            conflicts = await self._detect_conflicts()
+            # 1. Get conflicting user events (users who will be traveling soon)
+            conflicting_events = self.get_conflicting_user_events()
             
-            # 2. Process and filter conflicts
-            new_conflicts = await self._filter_new_conflicts(conflicts)
+            if conflicting_events:
+                logger.info(f"🚨 Found {len(conflicting_events)} conflicting user events")
+                
+                # 2. Use Travel Planning Agent to create notifications
+                notifications = self.create_travel_notifications_for_conflicts(conflicting_events)
+                
+                logger.info(f"✅ Created {len(notifications)} travel notifications using Travel Planning Agent")
+                
+                # 3. Store notifications in database (you can add this if needed)
+                # self._store_notifications(notifications)
+            else:
+                logger.info("✅ No conflicting user events found")
             
-            # 3. Generate notifications
-            notifications = await self._generate_notifications(new_conflicts)
-            
-            # 4. Send notifications
-            await self._send_notifications(notifications)
-            
-            # 5. Update tracking
+            # 4. Update tracking
             self.last_run = start_time
             
             end_time = datetime.now()
             duration = (end_time - start_time).total_seconds()
             logger.info(f"✅ Detection cycle completed in {duration:.2f} seconds")
-            logger.info(f"📊 Found {len(conflicts)} total conflicts, {len(new_conflicts)} new conflicts")
-            logger.info(f"📧 Sent {len(notifications)} notifications")
             
         except Exception as e:
             logger.error(f"❌ Error in detection cycle: {e}")
@@ -355,6 +361,181 @@ City AI Agent
                 
             except Exception as e:
                 logger.error(f"❌ Error sending notification to user {notification.user_id}: {e}")
+
+    def get_conflicting_user_events(self) -> List[Dict[str, Any]]:
+        """
+        Get user events that are conflicting (user will be traveling soon)
+        
+        Returns:
+            List of conflicting user events with route information
+        """
+        try:
+            logger.info("🔍 Checking for conflicting user events...")
+            
+            current_time = datetime.now()
+            check_time = current_time + timedelta(minutes=10)  # t+1 (next 10 minutes)
+            
+            # Ensure timezone-naive datetimes for comparison
+            if current_time.tzinfo is not None:
+                current_time = current_time.replace(tzinfo=None)
+            if check_time.tzinfo is not None:
+                check_time = check_time.replace(tzinfo=None)
+            
+            conflicting_events = []
+            
+            # Get all users
+            all_users = self._get_all_users()
+            
+            for user in all_users:
+                # Get user events for today
+                today_start = current_time.replace(hour=0, minute=0, second=0, microsecond=0)
+                today_end = current_time.replace(hour=23, minute=59, second=59, microsecond=999999)
+                
+                user_events = self.user_db.get_user_events(user.user_id, today_start, today_end)
+                
+                for user_event in user_events:
+                    # Ensure event datetimes are timezone-naive for comparison
+                    start_time = user_event.start_time
+                    end_time = user_event.end_time
+                    
+                    if start_time and start_time.tzinfo is not None:
+                        start_time = start_time.replace(tzinfo=None)
+                    if end_time and end_time.tzinfo is not None:
+                        end_time = end_time.replace(tzinfo=None)
+                    
+                    # Check if check_time falls between start_time and end_time
+                    if (start_time and end_time and 
+                        start_time <= check_time <= end_time):
+                        
+                        # This is a conflicting event - user will be traveling soon!
+                        if user_event.source_location and user_event.destination_location:
+                            conflicting_event = {
+                                "user_id": user.user_id,
+                                "event_id": user_event.event_id,
+                                "title": user_event.title,
+                                "source": user_event.source_location.name,
+                                "destination": user_event.destination_location.name,
+                                "start_time": user_event.start_time,
+                                "end_time": user_event.end_time,
+                                "event_type": user_event.event_type.value,
+                                "description": user_event.description
+                            }
+                            conflicting_events.append(conflicting_event)
+                            
+                            logger.info(f"🚨 Conflicting event found: {user.username} traveling from {conflicting_event['source']} to {conflicting_event['destination']}")
+            
+            logger.info(f"✅ Found {len(conflicting_events)} conflicting user events")
+            return conflicting_events
+            
+        except Exception as e:
+            logger.error(f"❌ Error getting conflicting user events: {e}")
+            return []
+    
+    def create_travel_notifications_for_conflicts(self, conflicting_events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """
+        Use Travel Planning Agent to create notifications for conflicting events
+        
+        Args:
+            conflicting_events: List of conflicting user events
+            
+        Returns:
+            List of travel notifications with summaries
+        """
+        try:
+            logger.info(f"🤖 Using Travel Planning Agent to create notifications for {len(conflicting_events)} conflicts")
+            
+            notifications = []
+            
+            for event in conflicting_events:
+                try:
+                    user_id = event["user_id"]
+                    source = event["source"]
+                    destination = event["destination"]
+                    start_time = event["start_time"]
+                    
+                    # Format date and time for Travel Agent
+                    travel_date = start_time.strftime("%Y-%m-%d")
+                    travel_time = start_time.strftime("%H:%M")
+                    
+                    logger.info(f"🔍 Travel Agent analyzing route: {source} → {destination}")
+                    
+                    # Create TravelRequest for the agent
+                    from agents.travel_planning_agent import TravelRequest
+                    travel_request = TravelRequest(
+                        source=source,
+                        destination=destination,
+                        start_time=f"{travel_date} {travel_time}:00"
+                    )
+                    
+                    # Use Travel Agent to get comprehensive analysis
+                    travel_plan = self.travel_agent.plan_journey(travel_request)
+                    
+                    # Extract summary from travel plan
+                    route_summary = travel_plan.route_summary
+                    events_along_route = travel_plan.events_along_route
+                    recommendations = travel_plan.recommendations
+                    
+                    # Create notification summary
+                    if events_along_route:
+                        event_count = len(events_along_route)
+                        event_names = [event.get("title", "Event") for event in events_along_route[:3]]
+                        events_text = ", ".join(event_names)
+                        
+                        summary = f"As you are going from {source} to {destination} on {travel_date} at {travel_time}, please note that there are {event_count} events along your route including {events_text} that might affect your travel time."
+                    else:
+                        summary = f"As you are going from {source} to {destination} on {travel_date} at {travel_time}, there are no significant events that will affect your travel."
+                    
+                    # Add time recommendation if available
+                    if recommendations:
+                        time_recommendation = ""
+                        for rec in recommendations:
+                            if any(keyword in rec.lower() for keyword in ["start early", "start after", "leave early", "delay", "wait"]):
+                                time_recommendation = rec
+                                break
+                        
+                        if time_recommendation:
+                            summary += f" {time_recommendation}"
+                    
+                    # Create notification record
+                    notification = {
+                        "notification_id": f"notif_{user_id}_{int(datetime.now().timestamp())}",
+                        "user_id": user_id,
+                        "source": source,
+                        "destination": destination,
+                        "travel_date": travel_date,
+                        "travel_time": travel_time,
+                        "summary": summary,
+                        "created_at": datetime.now().isoformat()
+                    }
+                    
+                    notifications.append(notification)
+                    
+                    logger.info(f"✅ Created travel notification for user {user_id}")
+                    logger.info(f"📝 Summary: {summary[:100]}...")
+                    
+                except Exception as e:
+                    logger.error(f"❌ Error creating notification for event {event.get('event_id')}: {e}")
+                    continue
+            
+            logger.info(f"✅ Created {len(notifications)} travel notifications using Travel Planning Agent")
+            return notifications
+            
+        except Exception as e:
+            logger.error(f"❌ Error creating travel notifications: {e}")
+            return []
+    
+    def _get_all_users(self) -> List[UserProfile]:
+        """Get all users from the database"""
+        try:
+            # Get all users from the database
+            users = self.user_db.get_all_users()
+            logger.info(f"📊 Retrieved {len(users)} users from database")
+            return users
+        except Exception as e:
+            logger.error(f"❌ Error getting users from database: {e}")
+            return []
+    
+
 
 class EmailNotificationService:
     """Email notification service"""

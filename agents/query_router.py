@@ -23,7 +23,7 @@ class QueryRouter:
     def __init__(self):
         """Initialize the router with Gemini LLM and real APIs"""
         self.llm = ChatGoogleGenerativeAI(
-            model="gemini-2.0-flash-lite",
+            model="gemini-1.5-flash",
             google_api_key=Config.GOOGLE_API_KEY,
             temperature=0.1,  # Low temperature for consistent analysis
             max_tokens=500

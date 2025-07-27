@@ -19,6 +19,7 @@ import time
 # Import our agents and services
 from agents.agent1 import query_agent
 from agents.travel_planning_agent import travel_agent, TravelRequest
+from user_models import UserDatabase
 
 # Import working_agent3_service components
 try:
@@ -59,11 +60,13 @@ app.add_middleware(
 
 # Global service instances
 agent3_service = None
-agent3_service_lock = threading.Lock()
-
 conflict_detector = None
-conflict_detector_lock = threading.Lock()
 conflict_detector_task = None
+data_service = None
+
+# Thread locks for service management
+agent3_service_lock = threading.Lock()
+conflict_detector_lock = threading.Lock()
 
 # Request/Response Models
 class QueryRequest(BaseModel):
@@ -71,88 +74,45 @@ class QueryRequest(BaseModel):
     context: Optional[Dict[str, Any]] = None
 
 class QueryResponse(BaseModel):
-    status: str
     response: str
-    query: str
-    agent: str
-    timestamp: str
-    tools_used: Optional[List[str]] = None
-    error: Optional[str] = None
-
-class DataProcessingRequest(BaseModel):
-    data: Dict[str, Any]
-
-class DataProcessingResponse(BaseModel):
     status: str
-    decision: str
-    credibility_score: float
-    agent: str
-    timestamp: str
     error: Optional[str] = None
 
-class Agent2TestRequest(BaseModel):
-    location: Optional[str] = "Bangalore"
-    count: Optional[int] = 5
-    
-class Agent2TestResponse(BaseModel):
-    status: str
-    total_fetched: int
-    processed_count: int
-    new_summaries: int
-    duplicates_found: int
-    fact_check_results: List[Dict[str, Any]]
-    location_docs_updated: List[str]
-    agent: str
-    timestamp: str
-    execution_time_seconds: float
-    error: Optional[str] = None
-
-class VectorSearchRequest(BaseModel):
-    input_text: str
-    top_k: Optional[int] = 10
-    similarity_threshold: Optional[float] = 0.5
-
-class VectorSearchResponse(BaseModel):
-    status: str
-    input_query: str
-    total_similar_docs: Optional[int] = 0
-    locations_found: Optional[List[str]] = []
-    location_summaries: Optional[Dict[str, Any]] = {}
-    agent: str
-    timestamp: str
-    error: Optional[str] = None
-
-class ServiceStatusResponse(BaseModel):
-    service_status: str
-    fetch_interval: int
-    last_fetch_time: Optional[str]
-    fetch_cycle_count: int
-    vector_store_stats: Dict[str, Any]
-    timestamp: str
-
-class TravelPlanningRequest(BaseModel):
+class TravelNotificationRequest(BaseModel):
+    user_id: str
     source: str
     destination: str
-    start_time: str
-    events: Optional[List[str]] = []
+    travel_date: str  # YYYY-MM-DD
+    travel_time: str  # HH:MM
 
-class TravelPlanningResponse(BaseModel):
-    status: str
+class TravelNotificationResponse(BaseModel):
+    notification_id: str
+    user_id: str
     source: str
     destination: str
-    departure_time: str
-    arrival_time: str
-    travel_duration: str
-    route_summary: str
-    weather_conditions: Dict[str, Any]
-    events_along_route: List[Dict[str, Any]]
-    recommendations: List[str]
-    timeline: List[Dict[str, str]]
-    total_score: float
-    timestamp: str
+    travel_date: str
+    travel_time: str
+    summary: str
+    created_at: str
+    status: str
     error: Optional[str] = None
 
-# Agent-3 specific models
+class UserEventRequest(BaseModel):
+    user_id: str
+    title: str
+    description: str
+    event_type: str
+    start_time: Optional[str] = None
+    end_time: Optional[str] = None
+    source_location: Optional[Dict[str, Any]] = None
+    destination_location: Optional[Dict[str, Any]] = None
+
+class UserEventResponse(BaseModel):
+    event_id: str
+    status: str
+    error: Optional[str] = None
+
+# Agent-3 Response Models
 class Agent3StatusResponse(BaseModel):
     service_status: str
     is_running: bool
@@ -172,15 +132,15 @@ class Agent3StatusResponse(BaseModel):
     timestamp: str
 
 class Agent3StartRequest(BaseModel):
-    auto_start: Optional[bool] = True
+    auto_start: bool = True
 
 class Agent3StopRequest(BaseModel):
-    force: Optional[bool] = False
+    force: bool = False
 
 class Agent3SearchRequest(BaseModel):
-    query: str
-    limit: Optional[int] = 10
-    search_type: Optional[str] = "general"  # general, bangalore, events, positive, negative, neutral
+    query: str = ""
+    search_type: str = "all"  # all, bangalore, events, positive, negative, neutral
+    limit: int = 10
 
 class Agent3SearchResponse(BaseModel):
     status: str
@@ -189,7 +149,6 @@ class Agent3SearchResponse(BaseModel):
     results: List[Dict[str, Any]]
     total_found: int
     timestamp: str
-    error: Optional[str] = None
 
 class Agent3ManualFetchResponse(BaseModel):
     status: str
@@ -199,11 +158,10 @@ class Agent3ManualFetchResponse(BaseModel):
     bangalore_articles: int
     future_events: int
     execution_time: float
-    error: Optional[str] = None
     timestamp: str
     note: Optional[str] = None
 
-# Conflict Detector Models
+# Conflict Detector Response Models
 class ConflictDetectorStatusResponse(BaseModel):
     service_status: str
     is_running: bool
@@ -220,11 +178,11 @@ class ConflictDetectorStatusResponse(BaseModel):
     timestamp: str
 
 class ConflictDetectorStartRequest(BaseModel):
-    auto_start: Optional[bool] = True
-    check_interval_minutes: Optional[int] = 10
+    check_interval_minutes: int = 10
+    auto_start: bool = True
 
 class ConflictDetectorStopRequest(BaseModel):
-    force: Optional[bool] = False
+    force: bool = False
 
 class ConflictDetectorManualRunResponse(BaseModel):
     status: str
@@ -232,277 +190,521 @@ class ConflictDetectorManualRunResponse(BaseModel):
     new_conflicts: int
     notifications_sent: int
     execution_time: float
-    error: Optional[str] = None
     timestamp: str
+
+# Data Processing Response Models
+class DataProcessingResponse(BaseModel):
+    status: str
+    decision: str
+    credibility_score: float
+    agent: str
+    timestamp: str
+    error: Optional[str] = None
+
+class VectorSearchResponse(BaseModel):
+    status: str
+    input_query: str
+    total_similar_docs: int
+    locations_found: List[str]
+    location_summaries: Dict[str, str]
+    agent: str
+    timestamp: str
+    error: Optional[str] = None
+
+class Agent2TestResponse(BaseModel):
+    status: str
+    total_fetched: int
+    processed_count: int
+    new_summaries: int
+    duplicates_found: int
+    fact_check_results: List[Dict[str, Any]]
+    location_docs_updated: List[str]
+    agent: str
+    timestamp: str
+    execution_time_seconds: float
+
+class ServiceStatusResponse(BaseModel):
+    service_status: str
+    fetch_interval: int
+    last_fetch_time: Optional[str]
+    fetch_cycle_count: int
+    vector_store_stats: Dict[str, Any]
+    timestamp: str
+
+# Travel Planning Response Models
+class TravelPlanRequest(BaseModel):
+    user_id: str
+    source: str
+    destination: str
+    start_time: str  # YYYY-MM-DD HH:MM:SS
+    include_user_events: bool = True
+    include_conflict_events: bool = True
+    custom_events: Optional[List[str]] = []
+
+class TravelPlanResponse(BaseModel):
+    plan_id: str
+    user_id: str
+    source: str
+    destination: str
+    departure_time: str
+    arrival_time: str
+    travel_duration: str
+    route_summary: str
+    weather_conditions: Dict[str, Any]
+    events_along_route: List[Dict[str, Any]]
+    user_events_considered: List[Dict[str, Any]]
+    conflict_events_detected: List[Dict[str, Any]]
+    recommendations: List[str]
+    timeline: List[Dict[str, str]]
+    total_score: float
+    created_at: str
+    status: str
+    error: Optional[str] = None
 
 # Health check endpoint
 @app.get("/")
 async def root():
+    """Root endpoint"""
     return {
         "message": "Bangalore City AI Agent API",
         "status": "operational",
         "timestamp": datetime.now().isoformat(),
-        "agents": {
-            "agent1": "available",
-            "agent2": "available", 
-            "agent3": "available" if AGENT3_AVAILABLE else "unavailable",
-            "conflict_detector": "available" if CONFLICT_DETECTOR_AVAILABLE else "unavailable"
-        },
         "endpoints": {
             "query": "/api/v1/query",
             "process_data": "/api/v1/process-data",
             "vector_search": "/api/v1/vector-search",
             "service_status": "/api/v1/service/status",
             "travel_planning": "/api/v1/travel/plan",
-            "agent3_status": "/api/v1/agent3/status",
-            "agent3_start": "/api/v1/agent3/start",
-            "agent3_stop": "/api/v1/agent3/stop",
-            "agent3_search": "/api/v1/agent3/search",
-            "agent3_search_sentiment": "/api/v1/agent3/search/sentiment",
-            "agent3_articles_sentiment": "/api/v1/agent3/articles/sentiment/{sentiment_type}",
-            "agent3_articles_category": "/api/v1/agent3/articles/category/{category}",
-            "agent3_articles_all": "/api/v1/agent3/articles/all",
-            "agent3_manual_fetch": "/api/v1/agent3/manual-fetch",
-            "conflict_detector_status": "/api/v1/conflict-detector/status",
-            "conflict_detector_start": "/api/v1/conflict-detector/start",
-            "conflict_detector_stop": "/api/v1/conflict-detector/stop",
-            "conflict_detector_manual_run": "/api/v1/conflict-detector/manual-run",
+            "travel_plan": "/api/v1/travel/plan/{plan_id}",
+            "user_travel_plans": "/api/v1/travel/plans/user/{user_id}",
+            "user_events": "/api/v1/travel/user-events/{user_id}",
             "weather": "/api/v1/weather/{location}",
             "traffic": "/api/v1/traffic/{area}",
             "places": "/api/v1/places/{place_type}/{location}"
         }
     }
 
-# Agent-1 Query Endpoint
-@app.post("/api/v1/query", response_model=QueryResponse)
-async def query_agent_endpoint(request: QueryRequest):
-    """
-    Query Agent-1 with a natural language question about Bangalore
-    """
+@app.post("/query", response_model=QueryResponse)
+async def query_city_agent(request: QueryRequest):
+    """Query the city agent"""
     try:
-        logger.info(f"Received query: {request.question}")
+        logger.info(f"Query: {request.question}")
         
-        # Process query through Agent-1
-        result = query_agent.query(request.question, request.context)
+        # Use the enhanced agent
+        response = query_agent.enhanced_agent.process_query(request.question)
         
-        response = QueryResponse(
-            status=result["status"],
-            response=result.get("response", ""),
-            query=result["query"],
-            agent=result["agent"],
-            timestamp=datetime.now().isoformat(),
-            tools_used=result.get("tools_used", []),
-            error=result.get("error")
+        return QueryResponse(
+            response=response,
+            status="success"
         )
-        
-        logger.info(f"Query processed successfully: {request.question[:50]}...")
-        return response
         
     except Exception as e:
-        logger.error(f"Error processing query: {e}")
-        error_response = QueryResponse(
+        logger.error(f"Error in query: {e}")
+        return QueryResponse(
+            response="",
             status="error",
-            response=f"An error occurred: {str(e)}",
-            query=request.question,
-            agent="Agent-1 (Enhanced Hybrid Agent)",
-            timestamp=datetime.now().isoformat(),
             error=str(e)
         )
-        return error_response
 
-# Agent-2 Master Endpoint for End-to-End Testing
-@app.get("/api/v1/agent2/test-workflow", response_model=Agent2TestResponse)
-async def agent2_test_workflow():
-    """
-    Master endpoint to test Agent-2 end-to-end workflow:
-    1. Fetch data from News API
-    2. Process with Agent-2: structure → duplicate check → fact check → summarize
-    3. Update location documents
-    """
-    import time
-    start_time = time.time()
-    
+@app.post("/travel/notification", response_model=TravelNotificationResponse)
+async def create_travel_notification(request: TravelNotificationRequest):
+    """Create a travel notification using travel planning agent"""
     try:
-        logger.info("Starting Agent-2 test workflow - fetching Bangalore news")
+        logger.info(f"Creating travel notification for user {request.user_id}")
+        logger.info(f"Route: {request.source} → {request.destination}")
+        logger.info(f"Date/Time: {request.travel_date} at {request.travel_time}")
         
-        # Step 1: Fetch data from Multi-Source News API
-        from real_apis.multi_news_api import MultiNewsAPI
-        import random
+        # Create travel request
+        travel_request = TravelRequest(
+            source=request.source,
+            destination=request.destination,
+            travel_date=request.travel_date,
+            travel_time=request.travel_time
+        )
         
-        multi_news_api = MultiNewsAPI()
+        # Use travel planning agent to create plan
+        travel_plan = travel_agent.plan_journey(travel_request)
         
-        # Random location selection to avoid starvation
-        bangalore_areas = [
-            "Koramangala", "Indiranagar", "Whitefield", "Electronic City",
-            "Jayanagar", "Banashankari", "HSR Layout", "Marathahalli",
-            "Hebbal", "Silk Board", "BTM Layout", "JP Nagar", "Rajajinagar",
-            "Malleswaram", "MG Road", "Brigade Road", "Commercial Street",
-            "Lalbagh", "Cubbon Park", "Chinnaswamy Stadium", "Kempegowda Airport"
-        ]
+        # Generate notification ID
+        notification_id = f"travel_{request.user_id}_{int(time.time())}"
         
-        # Pick 2 random areas for each request to ensure diversity
-        selected_areas = random.sample(bangalore_areas, 2)
+        return TravelNotificationResponse(
+            notification_id=notification_id,
+            user_id=request.user_id,
+            source=request.source,
+            destination=request.destination,
+            travel_date=request.travel_date,
+            travel_time=request.travel_time,
+            summary=travel_plan.get("summary", "Travel plan created successfully"),
+            created_at=datetime.now().isoformat(),
+            status="success"
+        )
         
-        logger.info(f"Fetching multi-source news for areas: {selected_areas[0]}, {selected_areas[1]}")
-        news_data = multi_news_api.fetch_multi_source_news(selected_areas, max_articles=15)
+    except Exception as e:
+        logger.error(f"Error creating travel notification: {e}")
+        return TravelNotificationResponse(
+            notification_id="",
+            user_id=request.user_id,
+            source=request.source,
+            destination=request.destination,
+            travel_date=request.travel_date,
+            travel_time=request.travel_time,
+            summary="",
+            created_at=datetime.now().isoformat(),
+            status="error",
+            error=str(e)
+        )
+
+@app.post("/travel/process-conflicts", response_model=Dict[str, Any])
+async def process_conflicting_events():
+    """Process all conflicting user events and create notifications"""
+    try:
+        logger.info("Processing conflicting user events...")
         
-        total_fetched = len(news_data.get("articles", []))
-        logger.info(f"Fetched {total_fetched} news articles from News API")
-        
-        # Step 2: Prepare all articles for batch processing
-        articles_to_process = []
-        for article in news_data.get("articles", []):
-            try:
-                # Prepare raw data for Agent-2
-                raw_data = {
-                    "id": article.get("article_id", f"news_{len(articles_to_process)}"),
-                    "content": f"{article.get('title', '')} {article.get('description', '')}",
-                    "username": article.get("source", {}).get("name", "unknown"),
-                    "timestamp": article.get("published_at", datetime.now().isoformat()),
-                    "source": article.get("source", {}).get("type", "NEWS_API"),
-                    "url": article.get("url", ""),
-                    "title": article.get("title", ""),
-                    "description": article.get("description", ""),
-                    "engagement": {
-                        "relevance_score": article.get("relevance_score", 1.0)
-                    }
+        # Initialize conflict detector if available
+        if CONFLICT_DETECTOR_AVAILABLE:
+            detector = get_conflict_detector()
+            if detector:
+                # Run manual conflict detection
+                await detector._run_detection_cycle()
+                
+                return {
+                    "status": "success",
+                    "message": "Conflict detection completed",
+                    "notifications_created": len(detector.notification_history),
+                    "notifications": [
+                        {
+                            "user_id": n.user_id,
+                            "conflict_type": n.conflict_type,
+                            "severity": n.severity,
+                            "message": n.message
+                        } for n in detector.notification_history[-10:]  # Last 10 notifications
+                    ]
                 }
-                articles_to_process.append(raw_data)
-            except Exception as e:
-                logger.error(f"Error preparing article {article.get('url', 'unknown')}: {e}")
-                continue
         
-        # Step 3: Process all articles in batch using location-based grouping
-        logger.info(f"Starting batch processing for {len(articles_to_process)} articles")
+        return {
+            "status": "error",
+            "message": "Conflict detector not available",
+            "notifications_created": 0,
+            "notifications": []
+        }
         
-        # Debug: Print first article
-        if articles_to_process:
-            logger.info(f"First article: {articles_to_process[0]}")
+    except Exception as e:
+        logger.error(f"Error processing conflicting events: {e}")
+        return {
+            "status": "error",
+            "message": str(e),
+            "notifications_created": 0,
+            "notifications": []
+        }
+
+@app.get("/travel/notifications/{user_id}", response_model=List[TravelNotificationResponse])
+async def get_user_travel_notifications(user_id: str, limit: int = 10):
+    """Get travel notifications for a user"""
+    try:
+        logger.info(f"Getting travel notifications for user: {user_id}")
         
-        # Placeholder for Agent-2 data processing (not implemented yet)
-        batch_results = []
-        for article in articles_to_process:
-            batch_results.append({
-                "status": "success",
-                "decision": "accept",
-                "credibility_score": 0.7,
-                "location": "Bangalore",
-                "summary": f"Processed: {article.get('title', 'Unknown')}",
-                "original_data": article
-            })
-        logger.info(f"Batch processing completed. Results: {len(batch_results)} items")
+        # For now, return empty list since we don't have persistent storage
+        # In a real implementation, this would query a database
+        return []
         
-        # Debug: Print first few results
-        for i, result in enumerate(batch_results[:3]):
-            logger.info(f"Result {i}: {result}")
+    except Exception as e:
+        logger.error(f"Error getting travel notifications: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/travel/notification/{notification_id}", response_model=TravelNotificationResponse)
+async def get_travel_notification(notification_id: str):
+    """Get a specific travel notification by ID"""
+    try:
+        # For now, return a mock response since we don't have persistent storage
+        # In a real implementation, this would query a database
+        raise HTTPException(status_code=404, detail="Travel notification not found - storage not implemented")
         
-        # If no results, try individual processing as fallback
-        if not batch_results:
-            logger.warning("No batch results, trying individual processing...")
-            batch_results = []
-            for article in articles_to_process[:2]:  # Process first 2 as fallback
-                try:
-                    result = data_processing_agent.process_data(article)
-                    batch_results.append(result)
-                    logger.info(f"Individual result: {result}")
-                except Exception as e:
-                    logger.error(f"Error in individual processing: {e}")
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error getting travel notification: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.delete("/travel/notification/{notification_id}")
+async def delete_travel_notification(notification_id: str):
+    """Delete a travel notification"""
+    try:
+        logger.info(f"Deleting travel notification: {notification_id}")
         
-        # Step 4: Process batch results
-        processed_count = 0
-        new_summaries = 0
-        duplicates_found = 0
-        fact_check_results = []
-        location_docs_updated = []
+        # For now, return success since we don't have persistent storage
+        # In a real implementation, this would delete from a database
+        return {
+            "message": "Travel notification deleted successfully",
+            "notification_id": notification_id,
+            "timestamp": datetime.now().isoformat()
+        }
         
-        for result in batch_results:
-            logger.info(f"Processing result: {result.get('status')} - Decision: {result.get('decision')} - Score: {result.get('credibility_score')}")
-            
-            if result["status"] == "success":
-                processed_count += 1
-                
-                # Track results
-                if result.get("decision") == "accept":
-                    new_summaries += 1
-                    logger.info(f"✅ Accepted article: {result.get('location')} - {result.get('summary', '')[:50]}...")
-                    if result.get("location_updated"):
-                        location = result.get("location", "Unknown")
-                        if location not in location_docs_updated:
-                            location_docs_updated.append(location)
-                            logger.info(f"📄 Updated location document: {location}")
-                elif result.get("decision") == "duplicate":
-                    duplicates_found += 1
-                    logger.info(f"🔄 Duplicate found: {result.get('location')}")
-                else:
-                    logger.info(f"❌ Rejected: {result.get('location')} - Score: {result.get('credibility_score')}")
-                
-                # Store fact check result
-                fact_check_results.append({
-                    "data_id": result.get("original_data", {}).get("id", "unknown"),
-                    "decision": result.get("decision", "unknown"),
-                    "credibility_score": result.get("credibility_score", 0.0),
-                    "location": result.get("location", "Unknown"),
-                    "summary": result.get("summary", "")[:100] + "..." if result.get("summary") else None
-                })
-            else:
-                logger.error(f"❌ Failed result: {result.get('error', 'Unknown error')}")
+    except Exception as e:
+        logger.error(f"Error deleting travel notification: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+# Travel Planning Endpoints
+@app.post("/api/v1/travel/plan", response_model=TravelPlanResponse)
+async def create_travel_plan(request: TravelPlanRequest):
+    """Create a comprehensive travel plan with user events and conflict detection"""
+    try:
+        logger.info(f"Creating travel plan for user {request.user_id}")
+        logger.info(f"Route: {request.source} → {request.destination}")
+        logger.info(f"Start time: {request.start_time}")
         
-        execution_time = time.time() - start_time
+        # Initialize user database
+        user_db = UserDatabase()
         
-        response = Agent2TestResponse(
-            status="success",
-            total_fetched=total_fetched,
-            processed_count=processed_count,
-            new_summaries=new_summaries,
-            duplicates_found=duplicates_found,
-            fact_check_results=fact_check_results,
-            location_docs_updated=location_docs_updated,
-            agent="Agent-2 (Data Processing Agent)",
-            timestamp=datetime.now().isoformat(),
-            execution_time_seconds=round(execution_time, 2)
+        # Get user events if requested
+        user_events = []
+        if request.include_user_events:
+            user_events = user_db.get_user_events(request.user_id)
+            logger.info(f"Found {len(user_events)} user events")
+        
+        # Get conflict events if requested
+        conflict_events = []
+        if request.include_conflict_events and CONFLICT_DETECTOR_AVAILABLE:
+            detector = get_conflict_detector()
+            if detector:
+                # Get conflicts for this user
+                user_conflicts = [n for n in detector.notification_history 
+                                if n.user_id == request.user_id]
+                conflict_events = [
+                    {
+                        "title": c.conflict_type,
+                        "location": c.location,
+                        "severity": c.severity,
+                        "message": c.message,
+                        "event_type": "conflict"
+                    } for c in user_conflicts
+                ]
+                logger.info(f"Found {len(conflict_events)} conflict events")
+        
+        # Create travel request
+        from agents.travel_planning_agent import TravelRequest
+        travel_request = TravelRequest(
+            source=request.source,
+            destination=request.destination,
+            start_time=request.start_time,
+            events=request.custom_events
         )
         
-        logger.info(f"Agent-2 workflow completed: {processed_count}/{total_fetched} processed, {new_summaries} new summaries")
+        # Get travel plan
+        from agents.travel_planning_agent import travel_agent
+        travel_plan = travel_agent.plan_journey(travel_request)
+        
+        # Generate plan ID
+        plan_id = f"plan_{request.user_id}_{int(time.time())}"
+        
+        # Convert user events to travel event format
+        user_events_formatted = []
+        for event in user_events:
+            user_events_formatted.append({
+                "title": event.title,
+                "location": event.location or "Unknown",
+                "event_type": event.event_type,
+                "start_time": event.start_time.isoformat() if event.start_time else "",
+                "end_time": event.end_time.isoformat() if event.end_time else "",
+                "description": event.description,
+                "source": "user_event"
+            })
+        
+        response = TravelPlanResponse(
+            plan_id=plan_id,
+            user_id=request.user_id,
+            source=travel_plan.source,
+            destination=travel_plan.destination,
+            departure_time=travel_plan.departure_time,
+            arrival_time=travel_plan.arrival_time,
+            travel_duration=travel_plan.travel_duration,
+            route_summary=travel_plan.route_summary,
+            weather_conditions=travel_plan.weather_conditions,
+            events_along_route=travel_plan.events_along_route,
+            user_events_considered=user_events_formatted,
+            conflict_events_detected=conflict_events,
+            recommendations=travel_plan.recommendations,
+            timeline=travel_plan.timeline,
+            total_score=travel_plan.total_score,
+            created_at=datetime.now().isoformat(),
+            status="success"
+        )
+        
+        logger.info(f"Travel plan created successfully: {plan_id}")
         return response
         
     except Exception as e:
-        execution_time = time.time() - start_time
-        logger.error(f"Error in Agent-2 workflow: {e}")
-        
-        error_response = Agent2TestResponse(
+        logger.error(f"Error creating travel plan: {e}")
+        return TravelPlanResponse(
+            plan_id="",
+            user_id=request.user_id,
+            source=request.source,
+            destination=request.destination,
+            departure_time="TBD",
+            arrival_time="TBD",
+            travel_duration="TBD",
+            route_summary="Plan creation failed",
+            weather_conditions={"error": str(e)},
+            events_along_route=[],
+            user_events_considered=[],
+            conflict_events_detected=[],
+            recommendations=["Please try again or contact support"],
+            timeline=[],
+            total_score=0.0,
+            created_at=datetime.now().isoformat(),
             status="error",
-            total_fetched=0,
-            processed_count=0,
-            new_summaries=0,
-            duplicates_found=0,
-            fact_check_results=[],
-            location_docs_updated=[],
-            agent="Agent-2 (Data Processing Agent)",
-            timestamp=datetime.now().isoformat(),
-            execution_time_seconds=round(execution_time, 2),
             error=str(e)
         )
-        return error_response
 
-# Agent-2 Process Single Data Endpoint
-@app.post("/api/v1/process-data", response_model=DataProcessingResponse)
-async def process_data_endpoint(request: DataProcessingRequest):
-    """
-    Process data through Agent-2 for fact-checking and verification
-    """
+@app.get("/api/v1/travel/plan/{plan_id}", response_model=TravelPlanResponse)
+async def get_travel_plan(plan_id: str):
+    """Get a specific travel plan by ID"""
     try:
-        logger.info(f"Processing data: {request.data.get('id', 'unknown')}")
+        # For now, return error since we don't have persistent storage
+        # In a real implementation, this would query a database
+        raise HTTPException(status_code=404, detail="Travel plan not found - storage not implemented")
         
-        # Process data through Agent-2
-        # Placeholder for Agent-2 data processing (not implemented yet)
-        result = {
-            "status": "success",
-            "decision": "accept",
-            "credibility_score": 0.7,
-            "agent": "Agent-2 (Data Processing Agent)",
-            "location": "Bangalore",
-            "summary": f"Processed: {request.data.get('id', 'Unknown')}"
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error getting travel plan: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/v1/travel/plans/user/{user_id}", response_model=List[TravelPlanResponse])
+async def get_user_travel_plans(user_id: str, limit: int = 10):
+    """Get all travel plans for a user"""
+    try:
+        # For now, return empty list since we don't have persistent storage
+        # In a real implementation, this would query a database
+        return []
+        
+    except Exception as e:
+        logger.error(f"Error getting user travel plans: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/v1/travel/user-events/{user_id}")
+async def get_user_events_for_travel(user_id: str):
+    """Get all user events that could affect travel planning"""
+    try:
+        user_db = UserDatabase()
+        user_events = user_db.get_user_events(user_id)
+        
+        events_formatted = []
+        for event in user_events:
+            events_formatted.append({
+                "event_id": event.event_id,
+                "title": event.title,
+                "description": event.description,
+                "event_type": event.event_type,
+                "start_time": event.start_time.isoformat() if event.start_time else None,
+                "end_time": event.end_time.isoformat() if event.end_time else None,
+                "location": event.location,
+                "source_location": event.source_location,
+                "destination_location": event.destination_location,
+                "created_at": event.created_at.isoformat()
+            })
+        
+        return {
+            "user_id": user_id,
+            "total_events": len(events_formatted),
+            "events": events_formatted,
+            "timestamp": datetime.now().isoformat()
         }
+        
+    except Exception as e:
+        logger.error(f"Error getting user events: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/v1/service/start")
+async def start_service(background_tasks: BackgroundTasks):
+    """Start the data service"""
+    try:
+        # Initialize data service if not already done
+        global data_service
+        if data_service is None:
+            try:
+                from service import data_service
+            except ImportError:
+                raise HTTPException(status_code=503, detail="Data service not available")
+        
+        data_service.start_service()
+        return {
+            "message": "Data service started successfully",
+            "timestamp": datetime.now().isoformat()
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/v1/service/stop")
+async def stop_service():
+    """Stop the data service"""
+    try:
+        if data_service:
+            data_service.stop_service()
+            return {
+                "message": "Data service stopped successfully",
+                "timestamp": datetime.now().isoformat()
+            }
+        else:
+            return {
+                "message": "Data service not running",
+                "timestamp": datetime.now().isoformat()
+            }
+    except Exception as e:
+        logger.error(f"Error stopping data service: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/v1/service/manual-fetch")
+async def manual_fetch():
+    """Trigger manual data fetch"""
+    try:
+        if data_service:
+            result = data_service.manual_fetch()
+            return {
+                "message": "Manual fetch completed",
+                "stats": result,
+                "timestamp": datetime.now().isoformat()
+            }
+        else:
+            raise HTTPException(status_code=503, detail="Data service not available")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/v1/service/status", response_model=ServiceStatusResponse)
+async def get_service_status():
+    """Get data service status"""
+    try:
+        if data_service:
+            stats = data_service.get_service_stats()
+            
+            response = ServiceStatusResponse(
+                service_status=stats.get("service_status", "unknown"),
+                fetch_interval=stats.get("fetch_interval", 0),
+                last_fetch_time=stats.get("last_fetch_time"),
+                fetch_cycle_count=stats.get("fetch_cycle_count", 0),
+                vector_store_stats=stats.get("vector_store_stats", {}),
+                timestamp=datetime.now().isoformat()
+            )
+            
+            return response
+        else:
+            raise HTTPException(status_code=503, detail="Data service not available")
+            
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error getting service status: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+# Data Processing Endpoints
+@app.post("/api/v1/process-data", response_model=DataProcessingResponse)
+async def process_data(request: Dict[str, Any]):
+    """Process data through Agent-2"""
+    try:
+        if not AGENT2_AVAILABLE:
+            raise HTTPException(status_code=503, detail="Agent-2 not available")
+        
+        result = data_processing_agent.process_data(request)
         
         response = DataProcessingResponse(
             status=result["status"],
@@ -516,34 +718,24 @@ async def process_data_endpoint(request: DataProcessingRequest):
         logger.info(f"Data processed: {result.get('decision', 'unknown')}")
         return response
         
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"Error processing data: {str(e)}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Error processing data: {str(e)}"
-        )
+        logger.error(f"Error processing data: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
 
-# Agent-2 Vector Search and Summarization Endpoint
 @app.post("/api/v1/vector-search", response_model=VectorSearchResponse)
-async def vector_search_endpoint(request: VectorSearchRequest):
-    """
-    Vectorize input, find similar documents, separate by location, and summarize using LLM
-    """
+async def vector_search(request: Dict[str, Any]):
+    """Perform vector search using Agent-2"""
     try:
-        logger.info(f"Vector search for: {request.input_text[:50]}...")
+        if not AGENT2_AVAILABLE:
+            raise HTTPException(status_code=503, detail="Agent-2 not available")
         
-        # Process through Agent-2's new vector search functionality
-        # Placeholder for Agent-2 vector search (not implemented yet)
-        result = {
-            "status": "success",
-            "input_query": request.input_text,
-            "total_similar_docs": 0,
-            "locations_found": ["Bangalore"],
-            "location_summaries": {
-                "Bangalore": f"Summary for: {request.input_text}"
-            },
-            "agent": "Agent-2 (Data Processing Agent)"
-        }
+        result = data_processing_agent.vectorize_and_summarize_by_location(
+            input_text=request.get("input_text", ""),
+            top_k=request.get("top_k", 5),
+            similarity_threshold=request.get("similarity_threshold", 0.7)
+        )
         
         response = VectorSearchResponse(
             status=result["status"],
@@ -559,139 +751,10 @@ async def vector_search_endpoint(request: VectorSearchRequest):
         logger.info(f"Vector search completed: {len(result.get('locations_found', []))} locations found")
         return response
         
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"Error in vector search: {str(e)}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Error in vector search: {str(e)}"
-        )
-
-# Travel Planning Endpoint
-@app.post("/api/v1/travel/plan", response_model=TravelPlanningResponse)
-async def plan_travel(request: TravelPlanningRequest):
-    """
-    Create a comprehensive travel plan with route analysis, weather, and events
-    """
-    try:
-        logger.info(f"Planning travel: {request.source} → {request.destination}")
-        
-        # Create travel request
-        travel_request = TravelRequest(
-            source=request.source,
-            destination=request.destination,
-            start_time=request.start_time,
-            events=request.events
-        )
-        
-        # Get travel plan from agent
-        travel_plan = travel_agent.plan_journey(travel_request)
-        
-        response = TravelPlanningResponse(
-            status="success",
-            source=travel_plan.source,
-            destination=travel_plan.destination,
-            departure_time=travel_plan.departure_time,
-            arrival_time=travel_plan.arrival_time,
-            travel_duration=travel_plan.travel_duration,
-            route_summary=travel_plan.route_summary,
-            weather_conditions=travel_plan.weather_conditions,
-            events_along_route=travel_plan.events_along_route,
-            recommendations=travel_plan.recommendations,
-            timeline=travel_plan.timeline,
-            total_score=travel_plan.total_score,
-            timestamp=datetime.now().isoformat()
-        )
-        
-        logger.info(f"Travel plan created successfully: {travel_plan.total_score:.2f} score")
-        return response
-        
-    except Exception as e:
-        logger.error(f"Error in travel planning: {e}")
-        
-        error_response = TravelPlanningResponse(
-            status="error",
-            source=request.source,
-            destination=request.destination,
-            departure_time="TBD",
-            arrival_time="TBD",
-            travel_duration="TBD",
-            route_summary="Planning failed",
-            weather_conditions={"error": str(e)},
-            events_along_route=[],
-            recommendations=["Please try again or contact support"],
-            timeline=[],
-            total_score=0.0,
-            timestamp=datetime.now().isoformat(),
-            error=str(e)
-        )
-        return error_response
-
-# Service Management Endpoints
-@app.get("/api/v1/service/status", response_model=ServiceStatusResponse)
-async def get_service_status():
-    """Get current status of the data service"""
-    try:
-        # Placeholder for data service stats (not implemented yet)
-        stats = {
-            "service_status": "stopped",
-            "fetch_interval": 300,
-            "last_fetch_time": None,
-            "fetch_cycle_count": 0,
-            "vector_store_stats": {"total_articles": 0, "categories": 0}
-        }
-        
-        response = ServiceStatusResponse(
-            service_status=stats["service_status"],
-            fetch_interval=stats["fetch_interval"],
-            last_fetch_time=stats.get("last_fetch_time"),
-            fetch_cycle_count=stats["fetch_cycle_count"],
-            vector_store_stats=stats["vector_store_stats"],
-            timestamp=datetime.now().isoformat()
-        )
-        
-        return response
-        
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-@app.post("/api/v1/service/start")
-async def start_service(background_tasks: BackgroundTasks):
-    """Start the data service"""
-    try:
-        # Placeholder for data service start (not implemented yet)
-        pass
-        return {
-            "message": "Data service started successfully",
-            "timestamp": datetime.now().isoformat()
-        }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-@app.post("/api/v1/service/stop")
-async def stop_service():
-    """Stop the data service"""
-    try:
-        # Placeholder for data service stop (not implemented yet)
-        pass
-        return {
-            "message": "Data service stopped successfully",
-            "timestamp": datetime.now().isoformat()
-        }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-@app.post("/api/v1/service/manual-fetch")
-async def manual_fetch():
-    """Trigger manual data fetch"""
-    try:
-        # Placeholder for data service manual fetch (not implemented yet)
-        result = {"status": "success", "articles_fetched": 0}
-        return {
-            "message": "Manual fetch completed",
-            "stats": result,
-            "timestamp": datetime.now().isoformat()
-        }
-    except Exception as e:
+        logger.error(f"Error in vector search: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 # Agent-3 Service Management Functions

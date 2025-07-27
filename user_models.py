@@ -147,6 +147,11 @@ class UserDatabase:
         self.db_path = db_path
         self.init_database()
     
+    def _get_connection(self):
+        """Get database connection"""
+        import sqlite3
+        return sqlite3.connect(self.db_path)
+    
     def init_database(self):
         """Initialize database tables"""
         with sqlite3.connect(self.db_path) as conn:
@@ -280,6 +285,37 @@ class UserDatabase:
                 created_at=datetime.fromisoformat(row[6]),
                 updated_at=datetime.fromisoformat(row[7])
             )
+    
+    def get_all_users(self) -> List[UserProfile]:
+        """Get all users from the database"""
+        with sqlite3.connect(self.db_path) as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT * FROM users")
+            rows = cursor.fetchall()
+            
+            users = []
+            for row in rows:
+                # Get user events
+                cursor.execute("SELECT * FROM user_events WHERE user_id = ?", (row[0],))
+                event_rows = cursor.fetchall()
+                events = []
+                for event_row in event_rows:
+                    events.append(self._row_to_user_event(event_row))
+                
+                user = UserProfile(
+                    user_id=row[0],
+                    username=row[1],
+                    email=row[2],
+                    interests=json.loads(row[3]) if row[3] else [],
+                    home_location=self._json_to_location(row[4]) if row[4] else None,
+                    work_location=self._json_to_location(row[5]) if row[5] else None,
+                    events=events,
+                    created_at=datetime.fromisoformat(row[6]),
+                    updated_at=datetime.fromisoformat(row[7])
+                )
+                users.append(user)
+            
+            return users
     
     def update_user(self, user_id: str, **kwargs) -> bool:
         """Update user profile"""
@@ -606,16 +642,14 @@ class UserDatabase:
     
     def _json_to_location(self, json_str: str) -> Optional[Location]:
         """Convert JSON string to Location object"""
-        if not json_str:
+        if not json_str or not json_str.strip():
             return None
         
         try:
             data = json.loads(json_str)
             return Location(
                 name=data.get('name', ''),
-                latitude=data.get('latitude', 0.0),
-                longitude=data.get('longitude', 0.0),
-                address=data.get('address')
+                address=data.get('address', '')
             )
         except:
             return None 

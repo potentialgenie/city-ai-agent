@@ -5,7 +5,7 @@ load_dotenv()
 
 class Config:
     # API Keys
-    # Note: Using Gemini 2.0 Flash via endpoint: https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-exp:generateContent
+    # Note: Using Gemini 1.5 Flash for better rate limits
     GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY", "your_api_key_here")
     
     # Real API Keys (get from respective services)
