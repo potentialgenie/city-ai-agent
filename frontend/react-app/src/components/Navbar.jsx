@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
+import toast from 'react-hot-toast';
 import { 
   Home, 
   BarChart3, 
@@ -13,15 +14,25 @@ import {
 } from 'lucide-react';
 
 const Navbar = () => {
-  const { user, logout } = useAuth();
+  const { user, logout, hasInterests } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
 
   const navigation = [
-    { name: 'Dashboard', href: '/dashboard', icon: Home },
-    { name: 'Profile', href: '/profile', icon: User },
-    { name: 'Interests', href: '/interests', icon: Settings },
+    { name: 'Dashboard', href: '/dashboard', icon: Home, requiresInterests: true },
+    { name: 'Profile', href: '/profile', icon: User, requiresInterests: true },
+    { name: 'Interests', href: '/interests', icon: Settings, requiresInterests: false },
   ];
+
+  const handleNavigation = (href, requiresInterests) => {
+    if (requiresInterests && !hasInterests) {
+      toast.error('Please select your interests to access this feature');
+      navigate('/interests');
+      return;
+    }
+    navigate(href);
+  };
 
   const handleLogout = async () => {
     try {
@@ -51,9 +62,9 @@ const Navbar = () => {
               const Icon = item.icon;
               const isActive = location.pathname === item.href;
               return (
-                <Link
+                <button
                   key={item.name}
-                  to={item.href}
+                  onClick={() => handleNavigation(item.href, item.requiresInterests)}
                   className={`flex items-center space-x-2 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-200 ${
                     isActive
                       ? 'bg-primary-50 text-primary-600 border border-primary-200'
@@ -62,7 +73,7 @@ const Navbar = () => {
                 >
                   <Icon className="w-4 h-4" />
                   <span>{item.name}</span>
-                </Link>
+                </button>
               );
             })}
           </div>
@@ -128,11 +139,13 @@ const Navbar = () => {
               const Icon = item.icon;
               const isActive = location.pathname === item.href;
               return (
-                <Link
+                <button
                   key={item.name}
-                  to={item.href}
-                  onClick={() => setIsMenuOpen(false)}
-                  className={`flex items-center space-x-3 px-3 py-3 rounded-lg text-sm font-medium transition-all duration-200 ${
+                  onClick={() => {
+                    setIsMenuOpen(false);
+                    handleNavigation(item.href, item.requiresInterests);
+                  }}
+                  className={`w-full flex items-center space-x-3 px-3 py-3 rounded-lg text-sm font-medium transition-all duration-200 ${
                     isActive
                       ? 'bg-primary-50 text-primary-600'
                       : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'
@@ -140,7 +153,7 @@ const Navbar = () => {
                 >
                   <Icon className="w-5 h-5" />
                   <span>{item.name}</span>
-                </Link>
+                </button>
               );
             })}
 

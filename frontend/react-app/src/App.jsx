@@ -5,31 +5,49 @@ import LoadingSpinner from './components/LoadingSpinner';
 import Navbar from './components/Navbar';
 import HomePage from './pages/HomePage';
 import LoginPage from './pages/LoginPage';
-import SignupPage from './pages/SignupPage';
 import DashboardPage from './pages/DashboardPage';
 import ProfilePage from './pages/ProfilePage';
 import InterestsPage from './pages/InterestsPage';
+import toast from 'react-hot-toast';
 
-// Protected Route Component
-const ProtectedRoute = ({ children }) => {
-  const { user, loading } = useAuth();
+// Protected Route Component that checks for interests
+const ProtectedRoute = ({ children, requiresInterests = true }) => {
+  const { user, hasInterests, loading } = useAuth();
   
   if (loading) {
     return <LoadingSpinner />;
   }
   
-  return user ? children : <Navigate to="/login" />;
+  if (!user) {
+    return <Navigate to="/login" />;
+  }
+  
+  // If route requires interests but user doesn't have them, redirect to interests page
+  if (requiresInterests && !hasInterests) {
+    return <Navigate to="/interests" />;
+  }
+  
+  return children;
 };
 
 // Public Route Component (redirect if already logged in)
 const PublicRoute = ({ children }) => {
-  const { user, loading } = useAuth();
+  const { user, hasInterests, loading, userProfile } = useAuth();
   
   if (loading) {
     return <LoadingSpinner />;
   }
   
-  return !user ? children : <Navigate to="/dashboard" />;
+  if (user) {
+    // Check if user has interests from userProfile (more reliable than hasInterests state)
+    const userHasInterests = userProfile?.interests && userProfile.interests.length > 0;
+    
+    // Use userProfile check as fallback if hasInterests state is not yet updated
+    const shouldGoToDashboard = hasInterests || userHasInterests;
+    return <Navigate to={shouldGoToDashboard ? "/dashboard" : "/interests"} />;
+  }
+  
+  return children;
 };
 
 function App() {
@@ -62,20 +80,22 @@ function App() {
               </PublicRoute>
             } 
           />
+          
+          {/* Interests Route (protected but doesn't require existing interests) */}
           <Route 
-            path="/signup" 
+            path="/interests" 
             element={
-              <PublicRoute>
-                <SignupPage />
-              </PublicRoute>
+              <ProtectedRoute requiresInterests={false}>
+                <InterestsPage />
+              </ProtectedRoute>
             } 
           />
           
-          {/* Protected Routes */}
+          {/* Protected Routes (require interests) */}
           <Route 
             path="/dashboard" 
             element={
-              <ProtectedRoute>
+              <ProtectedRoute requiresInterests={true}>
                 <DashboardPage />
               </ProtectedRoute>
             } 
@@ -83,16 +103,8 @@ function App() {
           <Route 
             path="/profile" 
             element={
-              <ProtectedRoute>
+              <ProtectedRoute requiresInterests={true}>
                 <ProfilePage />
-              </ProtectedRoute>
-            } 
-          />
-          <Route 
-            path="/interests" 
-            element={
-              <ProtectedRoute>
-                <InterestsPage />
               </ProtectedRoute>
             } 
           />
