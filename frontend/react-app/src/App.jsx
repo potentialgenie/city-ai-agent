@@ -8,6 +8,8 @@ import LoginPage from './pages/LoginPage';
 import DashboardPage from './pages/DashboardPage';
 import ProfilePage from './pages/ProfilePage';
 import InterestsPage from './pages/InterestsPage';
+import CreateEventPage from './pages/CreateEventPage';
+import MoodMapPage from './pages/MoodMapPage';
 import toast from 'react-hot-toast';
 
 // Protected Route Component that checks for interests
@@ -105,6 +107,26 @@ function App() {
             element={
               <ProtectedRoute requiresInterests={true}>
                 <ProfilePage />
+              </ProtectedRoute>
+            } 
+          />
+          
+          {/* Create Event Route */}
+          <Route 
+            path="/create-event" 
+            element={
+              <ProtectedRoute requiresInterests={true}>
+                <CreateEventPage />
+              </ProtectedRoute>
+            } 
+          />
+          
+          {/* Mood Map Route */}
+          <Route 
+            path="/mood-map" 
+            element={
+              <ProtectedRoute requiresInterests={true}>
+                <MoodMapPage />
               </ProtectedRoute>
             } 
           />

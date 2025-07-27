@@ -284,7 +284,7 @@ async def root():
         }
     }
 
-@app.post("/query", response_model=QueryResponse)
+@app.post("/api/v1/query", response_model=QueryResponse)
 async def query_city_agent(request: QueryRequest):
     """Query the city agent"""
     try:
