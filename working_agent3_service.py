@@ -55,6 +55,14 @@ from bs4 import BeautifulSoup
 # Import sentiment analyzer
 from agents.sentiment_analyzer import LLMSentimentAnalyzer
 
+# Import maps API for location coordinates
+try:
+    from real_apis.maps_api import RealGoogleMapsAPI
+    MAPS_API_AVAILABLE = True
+except ImportError:
+    MAPS_API_AVAILABLE = False
+    print("⚠️  WARNING: Maps API not available. Location coordinates will not be fetched.")
+
 # Configure logging
 logging.basicConfig(
     level=logging.INFO,
@@ -87,6 +95,9 @@ class NewsArticle:
     mood: Optional[str] = None,  # Detected mood
     emoji: Optional[str] = None,  # Associated emoji
     emoji_unicode: Optional[str] = None,  # Emoji unicode
+    location_coordinates: Optional[Dict[str, float]] = None,  # lat, lng coordinates
+    location_name: Optional[str] = None,  # Extracted location name
+    is_bangalore_related: bool = False  # Flag for Bangalore-specific content
 
 @dataclass
 class ServiceStats:
@@ -127,7 +138,7 @@ class WorkingAIService:
             # Initialize Gemini API
             if self.gemini_api_key and self.gemini_api_key != 'test_key':
                 genai.configure(api_key=self.gemini_api_key)
-                self.gemini_model = genai.GenerativeModel('gemini-1.5-flash')
+                self.gemini_model = genai.GenerativeModel('gemini-2.5-flash')
                 logger.info("Gemini API initialized successfully")
             else:
                 self.gemini_model = None
@@ -146,7 +157,7 @@ class WorkingAIService:
                     )
                     
                     # Initialize models
-                    self.vertex_gemini = GenerativeModel("gemini-1.5-flash")
+                    self.vertex_gemini = GenerativeModel("gemini-2.5-flash")
                     self.embedding_model_vertex = TextEmbeddingModel.from_pretrained("text-embedding-004")
                     logger.info("Vertex AI initialized successfully")
                 except Exception as e:
@@ -165,6 +176,14 @@ class WorkingAIService:
         
         # Initialize sentiment analyzer
         self._init_sentiment_analyzer()
+        
+        # Initialize Maps API for location coordinates
+        if MAPS_API_AVAILABLE:
+            self.maps_api = RealGoogleMapsAPI()
+            logger.info("Maps API initialized successfully")
+        else:
+            self.maps_api = None
+            logger.warning("Maps API not available - location coordinates will not be fetched")
         
     def _init_sentiment_analyzer(self):
         """Initialize the enhanced sentiment analyzer with LLM"""
@@ -844,6 +863,28 @@ class WorkingAIService:
         
         return None
     
+    def _get_location_coordinates(self, location_name: str) -> Optional[Dict[str, float]]:
+        """Get coordinates for a location using Maps API"""
+        if not self.maps_api or not location_name:
+            return None
+        
+        try:
+            location_data = self.maps_api.geocode_location(location_name)
+            
+            if location_data.get('api_status') == 'success' and location_data.get('coordinates'):
+                coordinates = location_data['coordinates']
+                return {
+                    'lat': coordinates['lat'],
+                    'lng': coordinates['lng']
+                }
+            else:
+                logger.warning(f"Could not get coordinates for location: {location_name}")
+                return None
+                
+        except Exception as e:
+            logger.error(f"Error getting coordinates for {location_name}: {e}")
+            return None
+    
     def _create_fallback_sentiment_analysis(self, article: NewsArticle) -> Dict[str, Any]:
         """Create fallback sentiment analysis when LLM is not available"""
         location_context = self._extract_location_from_content(article.content)
@@ -887,65 +928,155 @@ class WorkingDataCollector:
             await self.session.close()
     
     async def fetch_google_news(self) -> List[NewsArticle]:
-        """Fetch news from Google News RSS"""
+        """Fetch Bangalore-focused news from Google News RSS with strict filtering"""
         articles = []
         try:
-            # Google News RSS feed
-            url = "https://news.google.com/rss?hl=en-IN&gl=IN&ceid=IN:en"
+            # More specific Bangalore-focused Google News RSS feeds
+            bangalore_feeds = [
+                "https://news.google.com/rss/search?q=Bangalore+news&hl=en-IN&gl=IN&ceid=IN:en",
+                "https://news.google.com/rss/search?q=Bengaluru+news&hl=en-IN&gl=IN&ceid=IN:en",
+                "https://news.google.com/rss/search?q=Karnataka+news&hl=en-IN&gl=IN&ceid=IN:en",
+                "https://news.google.com/rss/search?q=Koramangala+Bangalore&hl=en-IN&gl=IN&ceid=IN:en",
+                "https://news.google.com/rss/search?q=Whitefield+Bangalore&hl=en-IN&gl=IN&ceid=IN:en",
+                "https://news.google.com/rss/search?q=Indiranagar+Bangalore&hl=en-IN&gl=IN&ceid=IN:en",
+                "https://news.google.com/rss/search?q=Electronic+City+Bangalore&hl=en-IN&gl=IN&ceid=IN:en",
+                "https://news.google.com/rss/search?q=Bellandur+Bangalore&hl=en-IN&gl=IN&ceid=IN:en"
+            ]
             
-            if self.session:
-                async with self.session.get(url) as response:
-                    if response.status == 200:
-                        content = await response.text()
-                        feed = feedparser.parse(content)
-                        
-                        for entry in feed.entries[:15]:  # Limit to 15 articles
-                            article = NewsArticle(
-                                title=entry.title,
-                                content=entry.get('summary', ''),
-                                url=entry.link,
-                                source='Google News',
-                                published_at=datetime.now(),
-                                category='general'
-                            )
-                            articles.append(article)
-                            
-        except Exception as e:
-            logger.error(f"Error fetching Google News: {e}")
-        
-        return articles
-    
-    async def fetch_rss_feeds(self) -> List[NewsArticle]:
-        """Fetch from RSS feeds"""
-        articles = []
-        rss_feeds = [
-            "https://feeds.bbci.co.uk/news/rss.xml",
-            "https://feeds.feedburner.com/ndtvnews-top-stories",
-            "https://feeds.feedburner.com/timesofindia"
-        ]
-        
-        try:
-            for feed_url in rss_feeds:
+            bangalore_keywords = [
+                'bangalore', 'bengaluru', 'karnataka', 'koramangala', 'whitefield', 
+                'indiranagar', 'jayanagar', 'basavanagudi', 'malleshwaram', 'rajajinagar',
+                'vijayanagar', 'hebbal', 'yeshwanthpur', 'peenya', 'electronic city',
+                'marathahalli', 'bellandur', 'sarjapur', 'hsr layout', 'btm layout',
+                'domlur', 'cunningham road', 'church street', 'commercial street', 
+                'brigade road', 'mg road', 'residency road', 'cubbon park', 'lalbagh',
+                'ub city', 'phoenix marketcity', 'orion mall', 'forum mall', 'mantri mall'
+            ]
+            
+            # Bangalore-specific news sources
+            bangalore_sources = [
+                'bangalore mirror', 'deccan herald', 'the hindu bangalore', 'times of india bangalore',
+                'bangalore times', 'bangalore mirror', 'bangalore news', 'bengaluru news',
+                'karnataka news', 'bangalore city news', 'bangalore local news'
+            ]
+            
+            for feed_url in bangalore_feeds:
                 if self.session:
                     async with self.session.get(feed_url) as response:
                         if response.status == 200:
                             content = await response.text()
                             feed = feedparser.parse(content)
                             
-                            for entry in feed.entries[:10]:  # Limit to 10 articles per feed
-                                article = NewsArticle(
-                                    title=entry.title,
-                                    content=entry.get('summary', ''),
-                                    url=entry.link,
-                                    source=feed.feed.get('title', 'RSS Feed'),
-                                    published_at=datetime.now(),
-                                    category='general'
-                                )
-                                articles.append(article)
+                            for entry in feed.entries[:15]:  # Get more articles for better filtering
+                                title_lower = entry.title.lower()
+                                content_lower = entry.get('summary', '').lower()
+                                source_lower = entry.get('source', {}).get('title', '').lower()
+                                
+                                # Strict Bangalore relevance check
+                                has_bangalore_keyword = any(keyword in title_lower or keyword in content_lower 
+                                                          for keyword in bangalore_keywords)
+                                is_bangalore_source = any(source in source_lower for source in bangalore_sources)
+                                
+                                # Only include articles that are clearly Bangalore-related
+                                is_bangalore_related = has_bangalore_keyword or is_bangalore_source
+                                
+                                # Additional content-based filtering
+                                if is_bangalore_related:
+                                    # Check for non-Bangalore content that might slip through
+                                    non_bangalore_indicators = [
+                                        'trump', 'biden', 'us ', 'united states', 'washington', 'new york',
+                                        'california', 'texas', 'florida', 'epstein', 'sex trafficking',
+                                        'white house', 'congress', 'senate', 'democrat', 'republican'
+                                    ]
+                                    
+                                    has_non_bangalore_content = any(indicator in title_lower or indicator in content_lower 
+                                                                   for indicator in non_bangalore_indicators)
+                                    
+                                    # If it has non-Bangalore content, require stronger Bangalore indicators
+                                    if has_non_bangalore_content:
+                                        # Must have multiple Bangalore keywords to override
+                                        bangalore_keyword_count = sum(1 for keyword in bangalore_keywords 
+                                                                     if keyword in title_lower or keyword in content_lower)
+                                        is_bangalore_related = bangalore_keyword_count >= 2
+                                
+                                if is_bangalore_related:
+                                    article = NewsArticle(
+                                        title=entry.title,
+                                        content=entry.get('summary', ''),
+                                        url=entry.link,
+                                        source=entry.get('source', {}).get('title', 'Google News'),
+                                        published_at=datetime.now(),
+                                        category='bangalore_news',
+                                        is_bangalore_related=True
+                                    )
+                                    articles.append(article)
+                                    logger.info(f"✅ Added Bangalore article: {entry.title}")
+                                else:
+                                    logger.debug(f"❌ Skipped non-Bangalore article: {entry.title}")
+                                
+        except Exception as e:
+            logger.error(f"Error fetching Google News: {e}")
+        
+        logger.info(f"Collected {len(articles)} Bangalore-related articles from Google News")
+        return articles
+    
+    async def fetch_rss_feeds(self) -> List[NewsArticle]:
+        """Fetch from Bangalore-focused RSS feeds with strict filtering"""
+        articles = []
+        
+        # Bangalore-specific RSS feeds
+        bangalore_rss_feeds = [
+            "https://feeds.feedburner.com/ndtvnews-top-stories",  # NDTV often has Bangalore news
+            "https://feeds.feedburner.com/timesofindia",  # Times of India has Bangalore edition
+            "https://www.deccanherald.com/rss/bangalore.xml",  # Deccan Herald Bangalore
+            "https://bangaloremirror.indiatimes.com/rss.cms"  # Bangalore Mirror
+        ]
+        
+        bangalore_keywords = [
+            'bangalore', 'bengaluru', 'karnataka', 'koramangala', 'whitefield', 
+            'indiranagar', 'jayanagar', 'basavanagudi', 'malleshwaram', 'rajajinagar',
+            'vijayanagar', 'hebbal', 'yeshwanthpur', 'peenya', 'electronic city',
+            'marathahalli', 'bellandur', 'sarjapur', 'hsr layout', 'btm layout',
+            'domlur', 'cunningham road', 'church street', 'commercial street', 
+            'brigade road', 'mg road', 'residency road', 'cubbon park', 'lalbagh'
+        ]
+        
+        try:
+            for feed_url in bangalore_rss_feeds:
+                if self.session:
+                    async with self.session.get(feed_url) as response:
+                        if response.status == 200:
+                            content = await response.text()
+                            feed = feedparser.parse(content)
+                            
+                            for entry in feed.entries[:15]:  # Get more articles for filtering
+                                title_lower = entry.title.lower()
+                                content_lower = entry.get('summary', '').lower()
+                                
+                                # Check if article is Bangalore-related
+                                is_bangalore_related = any(keyword in title_lower or keyword in content_lower 
+                                                         for keyword in bangalore_keywords)
+                                
+                                # Only include Bangalore-related articles
+                                if is_bangalore_related:
+                                    article = NewsArticle(
+                                        title=entry.title,
+                                        content=entry.get('summary', ''),
+                                        url=entry.link,
+                                        source=feed.feed.get('title', 'RSS Feed'),
+                                        published_at=datetime.now(),
+                                        category='bangalore_news',
+                                        is_bangalore_related=True
+                                    )
+                                    articles.append(article)
+                                    logger.info(f"✅ Added Bangalore RSS article: {entry.title}")
+                                else:
+                                    logger.debug(f"❌ Skipped non-Bangalore RSS article: {entry.title}")
                                 
         except Exception as e:
             logger.error(f"Error fetching RSS feeds: {e}")
         
+        logger.info(f"Collected {len(articles)} Bangalore-related articles from RSS feeds")
         return articles
     
     async def fetch_reddit_posts(self) -> List[NewsArticle]:
@@ -1120,7 +1251,7 @@ class WorkingValidator:
         return hashlib.md5(content.encode()).hexdigest()
     
     def is_valid_article(self, article: NewsArticle) -> bool:
-        """Validate article"""
+        """Validate article with Bangalore focus"""
         if not article.title or not article.content:
             return False
         
@@ -1130,7 +1261,48 @@ class WorkingValidator:
         if not self._is_valid_url(article.url):
             return False
         
+        # Additional Bangalore relevance check
+        if not self._is_bangalore_relevant(article):
+            return False
+        
         return True
+    
+    def _is_bangalore_relevant(self, article: NewsArticle) -> bool:
+        """Check if article is Bangalore-relevant"""
+        title_lower = article.title.lower()
+        content_lower = article.content.lower()
+        
+        # Bangalore keywords
+        bangalore_keywords = [
+            'bangalore', 'bengaluru', 'karnataka', 'koramangala', 'whitefield', 
+            'indiranagar', 'jayanagar', 'basavanagudi', 'malleshwaram', 'rajajinagar',
+            'vijayanagar', 'hebbal', 'yeshwanthpur', 'peenya', 'electronic city',
+            'marathahalli', 'bellandur', 'sarjapur', 'hsr layout', 'btm layout',
+            'domlur', 'cunningham road', 'church street', 'commercial street', 
+            'brigade road', 'mg road', 'residency road', 'cubbon park', 'lalbagh'
+        ]
+        
+        # Check for Bangalore keywords
+        has_bangalore_keyword = any(keyword in title_lower or keyword in content_lower 
+                                   for keyword in bangalore_keywords)
+        
+        # If no Bangalore keywords, check for non-Bangalore indicators
+        if not has_bangalore_keyword:
+            non_bangalore_indicators = [
+                'trump', 'biden', 'us ', 'united states', 'washington', 'new york',
+                'california', 'texas', 'florida', 'epstein', 'sex trafficking',
+                'white house', 'congress', 'senate', 'democrat', 'republican',
+                'uk ', 'london', 'paris', 'france', 'germany', 'berlin', 'moscow',
+                'russia', 'china', 'beijing', 'tokyo', 'japan', 'australia', 'sydney'
+            ]
+            
+            has_non_bangalore_content = any(indicator in title_lower or indicator in content_lower 
+                                           for indicator in non_bangalore_indicators)
+            
+            if has_non_bangalore_content:
+                return False
+        
+        return has_bangalore_keyword
     
     def _is_valid_url(self, url: str) -> bool:
         """Check if URL is valid"""
@@ -1179,6 +1351,10 @@ class WorkingVectorDatabase:
                     mood TEXT,
                     emoji TEXT,
                     emoji_unicode TEXT,
+                    location_name TEXT,
+                    location_lat REAL,
+                    location_lng REAL,
+                    is_bangalore_related BOOLEAN DEFAULT FALSE,
                     embedding_id INTEGER
                 )
             ''')
@@ -1271,17 +1447,23 @@ class WorkingVectorDatabase:
                     emoji = str(article.emoji) if article.emoji else '😐'
                     emoji_unicode = str(article.emoji_unicode) if article.emoji_unicode else '\\U0001F610'
                     
+                    # Location fields
+                    location_name = str(article.location_name) if article.location_name else None
+                    location_lat = float(article.location_coordinates['lat']) if article.location_coordinates and 'lat' in article.location_coordinates else None
+                    location_lng = float(article.location_coordinates['lng']) if article.location_coordinates and 'lng' in article.location_coordinates else None
+                    is_bangalore_related = bool(article.is_bangalore_related)
+                    
                     # Insert article
                     cursor.execute('''
                         INSERT INTO articles 
                         (title, content, url, source, published_at, category, 
                          sentiment, content_hash, credibility_score, ai_analysis, sentiment_analysis,
-                         mood, emoji, emoji_unicode)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         mood, emoji, emoji_unicode, location_name, location_lat, location_lng, is_bangalore_related)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ''', (
                         title, content, url, source, published_at, category, sentiment,
                         content_hash, credibility_score, ai_analysis_json, sentiment_analysis_json,
-                        mood, emoji, emoji_unicode
+                        mood, emoji, emoji_unicode, location_name, location_lat, location_lng, is_bangalore_related
                     ))
                     
                     article_id = cursor.lastrowid
@@ -1420,7 +1602,7 @@ class WorkingVectorDatabase:
             query = f'''
                 SELECT id, title, content, url, source, published_at, category, 
                        sentiment, ai_analysis, sentiment_analysis, credibility_score,
-                       mood, emoji, emoji_unicode
+                       mood, emoji, emoji_unicode, location_name, location_lat, location_lng, is_bangalore_related
                 FROM articles 
                 WHERE {where_clause}
                 ORDER BY published_at DESC
@@ -1465,7 +1647,7 @@ class WorkingVectorDatabase:
             query = '''
                 SELECT id, title, content, url, source, published_at, category, 
                        sentiment, ai_analysis, sentiment_analysis, credibility_score,
-                       mood, emoji, emoji_unicode
+                       mood, emoji, emoji_unicode, location_name, location_lat, location_lng, is_bangalore_related
                 FROM articles 
                 WHERE category = ?
                 ORDER BY published_at DESC
@@ -1589,6 +1771,102 @@ class WorkingVectorDatabase:
             
         except Exception as e:
             logger.error(f"Error querying articles by mood: {e}")
+            return []
+    
+    def query_articles_by_location(self, location_name: str, limit: int = 10) -> List[Dict]:
+        """Direct SQLite query for articles by location name"""
+        try:
+            conn = sqlite3.connect(f'{self.db_path}/metadata.db')
+            cursor = conn.cursor()
+            
+            query = '''
+                SELECT id, title, content, url, source, published_at, category, 
+                       sentiment, ai_analysis, sentiment_analysis, credibility_score,
+                       mood, emoji, emoji_unicode, location_name, location_lat, location_lng, is_bangalore_related
+                FROM articles 
+                WHERE location_name = ?
+                ORDER BY published_at DESC
+                LIMIT ?
+            '''
+            
+            cursor.execute(query, (location_name, limit))
+            rows = cursor.fetchall()
+            
+            results = []
+            for row in rows:
+                results.append({
+                    'id': row[0],
+                    'title': row[1],
+                    'content': row[2],
+                    'url': row[3],
+                    'source': row[4],
+                    'published_at': row[5],
+                    'category': row[6],
+                    'sentiment': row[7],
+                    'ai_analysis': json.loads(row[8]) if row[8] else None,
+                    'sentiment_analysis': json.loads(row[9]) if row[9] else None,
+                    'credibility_score': row[10],
+                    'mood': row[11],
+                    'emoji': row[12],
+                    'emoji_unicode': row[13],
+                    'location_name': row[14],
+                    'location_coordinates': {'lat': row[15], 'lng': row[16]} if row[15] and row[16] else None,
+                    'is_bangalore_related': bool(row[17]) if row[17] else False
+                })
+            
+            conn.close()
+            return results
+            
+        except Exception as e:
+            logger.error(f"Error querying articles by location: {e}")
+            return []
+    
+    def query_articles_by_bangalore(self, limit: int = 10) -> List[Dict]:
+        """Direct SQLite query for Bangalore-related articles"""
+        try:
+            conn = sqlite3.connect(f'{self.db_path}/metadata.db')
+            cursor = conn.cursor()
+            
+            query = '''
+                SELECT id, title, content, url, source, published_at, category, 
+                       sentiment, ai_analysis, sentiment_analysis, credibility_score,
+                       mood, emoji, emoji_unicode, location_name, location_lat, location_lng, is_bangalore_related
+                FROM articles 
+                WHERE is_bangalore_related = 1
+                ORDER BY published_at DESC
+                LIMIT ?
+            '''
+            
+            cursor.execute(query, (limit,))
+            rows = cursor.fetchall()
+            
+            results = []
+            for row in rows:
+                results.append({
+                    'id': row[0],
+                    'title': row[1],
+                    'content': row[2],
+                    'url': row[3],
+                    'source': row[4],
+                    'published_at': row[5],
+                    'category': row[6],
+                    'sentiment': row[7],
+                    'ai_analysis': json.loads(row[8]) if row[8] else None,
+                    'sentiment_analysis': json.loads(row[9]) if row[9] else None,
+                    'credibility_score': row[10],
+                    'mood': row[11],
+                    'emoji': row[12],
+                    'emoji_unicode': row[13],
+                    'location_name': row[14],
+                    'location_coordinates': {'lat': row[15], 'lng': row[16]} if row[15] and row[16] else None,
+                    'is_bangalore_related': bool(row[17]) if row[17] else False
+                })
+            
+            conn.close()
+            return results
+            
+        except Exception as e:
+            logger.error(f"Error querying Bangalore articles: {e}")
             return []
 
 class WorkingAutonomousAgent3Service:
@@ -1842,6 +2120,14 @@ class WorkingAutonomousAgent3Service:
                             article.emoji = article.sentiment_analysis.get('emoji', '😐')
                             article.emoji_unicode = article.sentiment_analysis.get('emoji_unicode', '\\U0001F610')
                     
+                    # Extract location information and get coordinates
+                    location_name = self.ai_service._extract_location_from_content(article.content)
+                    if location_name:
+                        article.location_name = location_name
+                        article.location_coordinates = self.ai_service._get_location_coordinates(location_name)
+                        if article.location_coordinates:
+                            logger.info(f"📍 Found location for article '{article.title}': {location_name} at {article.location_coordinates}")
+                    
                     processed_articles.append(article)
                     
                 except Exception as e:
@@ -1874,6 +2160,14 @@ class WorkingAutonomousAgent3Service:
                             article.mood = article.sentiment_analysis.get('mood', 'indifferent')
                             article.emoji = article.sentiment_analysis.get('emoji', '😐')
                             article.emoji_unicode = article.sentiment_analysis.get('emoji_unicode', '\\U0001F610')
+                    
+                    # Extract location information and get coordinates
+                    location_name = self.ai_service._extract_location_from_content(article.content)
+                    if location_name:
+                        article.location_name = location_name
+                        article.location_coordinates = self.ai_service._get_location_coordinates(location_name)
+                        if article.location_coordinates:
+                            logger.info(f"📍 Found location for article '{article.title}': {location_name} at {article.location_coordinates}")
                     
                     processed_articles.append(article)
                     
@@ -2077,6 +2371,14 @@ class WorkingAutonomousAgent3Service:
     def query_articles_by_mood(self, mood_type: str, limit: int = 10) -> List[Dict]:
         """Query articles by mood directly from database"""
         return self.vector_db.query_articles_by_mood(mood_type, limit)
+    
+    def query_articles_by_location(self, location_name: str, limit: int = 10) -> List[Dict]:
+        """Query articles by location name"""
+        return self.vector_db.query_articles_by_location(location_name, limit)
+    
+    def query_articles_by_bangalore(self, limit: int = 10) -> List[Dict]:
+        """Query Bangalore-related articles"""
+        return self.vector_db.query_articles_by_bangalore(limit)
 
 # Global service instance
 service = None

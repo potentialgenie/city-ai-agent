@@ -291,7 +291,7 @@ async def query_city_agent(request: QueryRequest):
         logger.info(f"Query: {request.question}")
         
         # Use the enhanced agent
-        response = query_agent.enhanced_agent.process_query(request.question)
+        response = query_agent.enhanced_agent.query(request.question)
         
         return QueryResponse(
             response=response,
@@ -1146,6 +1146,60 @@ async def manual_fetch_agent3_data(background_tasks: BackgroundTasks):
     except Exception as e:
         logger.error(f"Error scheduling manual fetch: {e}")
         raise HTTPException(status_code=500, detail=f"Error scheduling manual fetch: {str(e)}")
+
+@app.get("/api/v1/agent3/articles/location/{location_name}")
+async def get_articles_by_location(location_name: str, limit: int = 10):
+    """Get articles by location name"""
+    if not AGENT3_AVAILABLE:
+        raise HTTPException(status_code=503, detail="Agent-3 service not available")
+    
+    service = get_agent3_service()
+    if not service:
+        raise HTTPException(status_code=500, detail="Agent-3 service not initialized")
+    
+    try:
+        # Direct database query
+        results = service.query_articles_by_location(location_name.lower(), limit)
+        
+        return {
+            "status": "success",
+            "location_name": location_name.lower(),
+            "limit": limit,
+            "total_found": len(results),
+            "articles": results,
+            "timestamp": datetime.now().isoformat()
+        }
+        
+    except Exception as e:
+        logger.error(f"Error querying articles by location: {e}")
+        raise HTTPException(status_code=500, detail=f"Error querying articles: {str(e)}")
+
+@app.get("/api/v1/agent3/articles/bangalore")
+async def get_bangalore_articles(limit: int = 10):
+    """Get Bangalore-related articles"""
+    if not AGENT3_AVAILABLE:
+        raise HTTPException(status_code=503, detail="Agent-3 service not available")
+    
+    service = get_agent3_service()
+    if not service:
+        raise HTTPException(status_code=500, detail="Agent-3 service not initialized")
+    
+    try:
+        # Direct database query for Bangalore-related articles
+        results = service.query_articles_by_bangalore(limit)
+        
+        return {
+            "status": "success",
+            "location_type": "bangalore_related",
+            "limit": limit,
+            "total_found": len(results),
+            "articles": results,
+            "timestamp": datetime.now().isoformat()
+        }
+        
+    except Exception as e:
+        logger.error(f"Error querying Bangalore articles: {e}")
+        raise HTTPException(status_code=500, detail=f"Error querying articles: {str(e)}")
 
 # Conflict Detector Endpoints
 @app.get("/api/v1/conflict-detector/status", response_model=ConflictDetectorStatusResponse)

@@ -38,7 +38,7 @@ class EnhancedCityQueryAgent:
         
         # Initialize conversation LLM (for simple chats)
         self.conversation_llm = ChatGoogleGenerativeAI(
-            model="gemini-1.5-flash",
+            model="gemini-2.5-flash",
             google_api_key=Config.GOOGLE_API_KEY,
             temperature=0.7,  # More creative for conversation
             max_tokens=500
@@ -46,7 +46,7 @@ class EnhancedCityQueryAgent:
         
         # Initialize ReAct agent LLM (for data queries)
         self.react_llm = ChatGoogleGenerativeAI(
-            model="gemini-1.5-flash",
+            model="gemini-2.5-flash",
             google_api_key=Config.GOOGLE_API_KEY,
             temperature=0.3,  # More focused for data queries
             max_tokens=1000
@@ -413,7 +413,7 @@ Current query: {{input}}
                 tools=AGENT_1_TOOLS,
                 verbose=True,
                 handle_parsing_errors=True,
-                max_iterations=6,  # Increased from 3 to allow complex multi-step queries
+                max_iterations=10,  # Increased from 3 to allow complex multi-step queries
                 return_intermediate_steps=False,
                 early_stopping_method="generate"
             )
