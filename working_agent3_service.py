@@ -83,7 +83,10 @@ class NewsArticle:
     credibility_score: float = 0.5
     ai_analysis: Optional[Dict] = None
     fact_check_score: Optional[float] = None
-    sentiment_analysis: Optional[Dict] = None  # Comprehensive sentiment analysis
+    sentiment_analysis: Optional[Dict] = None,  # Comprehensive sentiment analysis
+    mood: Optional[str] = None,  # Detected mood
+    emoji: Optional[str] = None,  # Associated emoji
+    emoji_unicode: Optional[str] = None,  # Emoji unicode
 
 @dataclass
 class ServiceStats:
@@ -164,7 +167,7 @@ class WorkingAIService:
         self._init_sentiment_analyzer()
         
     def _init_sentiment_analyzer(self):
-        """Initialize the sentiment analyzer with LLM"""
+        """Initialize the enhanced sentiment analyzer with LLM"""
         try:
             # Create a mock LLM agent that wraps our existing Gemini model
             class MockLLMAgent:
@@ -178,11 +181,21 @@ class WorkingAIService:
                     else:
                         return {"output": "Neutral sentiment analysis"}
             
-            # Initialize sentiment analyzer with our Gemini model
-            self.sentiment_analyzer = LLMSentimentAnalyzer(
-                llm_agent=MockLLMAgent(self.gemini_model)
-            )
-            logger.info("Sentiment analyzer initialized successfully")
+            # Try to import and use enhanced sentiment analyzer
+            try:
+                from agents.enhanced_sentiment_analyzer import EnhancedSentimentAnalyzer
+                self.sentiment_analyzer = EnhancedSentimentAnalyzer(
+                    llm_agent=MockLLMAgent(self.gemini_model)
+                )
+                logger.info("Enhanced sentiment analyzer initialized successfully")
+            except ImportError:
+                # Fallback to original sentiment analyzer
+                from agents.sentiment_analyzer import LLMSentimentAnalyzer
+                self.sentiment_analyzer = LLMSentimentAnalyzer(
+                    llm_agent=MockLLMAgent(self.gemini_model)
+                )
+                logger.info("Original sentiment analyzer initialized successfully")
+                
         except Exception as e:
             logger.error(f"Error initializing sentiment analyzer: {e}")
             self.sentiment_analyzer = None
@@ -751,7 +764,7 @@ class WorkingAIService:
             return 'low'
     
     async def _perform_sentiment_analysis(self, article: NewsArticle) -> Dict[str, Any]:
-        """Perform comprehensive sentiment analysis on article with error handling"""
+        """Perform comprehensive sentiment analysis with mood detection and emoji generation"""
         try:
             if not self.sentiment_analyzer:
                 return self._create_fallback_sentiment_analysis(article)
@@ -759,12 +772,28 @@ class WorkingAIService:
             # Prepare text for sentiment analysis
             text_for_analysis = f"Title: {article.title}\n\nContent: {article.content}"
             
-            # Perform sentiment analysis with timeout protection
+            # Extract location context if available
+            location_context = self._extract_location_from_content(article.content)
+            
+            # Perform enhanced sentiment analysis with mood detection and emoji
             try:
-                sentiment_result = await asyncio.wait_for(
-                    asyncio.to_thread(self.sentiment_analyzer.analyze_sentiment_detailed, text_for_analysis),
-                    timeout=15.0  # 15 second timeout for sentiment analysis
-                )
+                # Try to use enhanced analyzer if available
+                if hasattr(self.sentiment_analyzer, 'analyze_sentiment_with_mood_and_emoji'):
+                    sentiment_result = await asyncio.wait_for(
+                        asyncio.to_thread(
+                            self.sentiment_analyzer.analyze_sentiment_with_mood_and_emoji, 
+                            text_for_analysis, 
+                            location_context
+                        ),
+                        timeout=20.0  # 20 second timeout for enhanced analysis
+                    )
+                else:
+                    # Fallback to original method
+                    sentiment_result = await asyncio.wait_for(
+                        asyncio.to_thread(self.sentiment_analyzer.analyze_sentiment_detailed, text_for_analysis),
+                        timeout=15.0  # 15 second timeout for sentiment analysis
+                    )
+                    
             except asyncio.TimeoutError:
                 logger.warning("Sentiment analysis timed out, using fallback")
                 return self._create_fallback_sentiment_analysis(article)
@@ -775,18 +804,27 @@ class WorkingAIService:
                 else:
                     raise e
             
-            # Extract location context if available
-            location_context = self._extract_location_from_content(article.content)
-            
             # Enrich analysis with article metadata
             enriched_analysis = {
                 "sentiment": sentiment_result.get("sentiment", "neutral"),
-                "confidence": sentiment_result.get("confidence", 0.5),
-                "emotions": sentiment_result.get("emotions", {}),
+                "confidence_score": sentiment_result.get("confidence_score", 0.5),
+                "mood": sentiment_result.get("mood", "indifferent"),
+                "mood_confidence": sentiment_result.get("mood_confidence", 0.5),
+                "emoji": sentiment_result.get("emoji", "😐"),
+                "emoji_unicode": sentiment_result.get("emoji_unicode", "\\U0001F610"),
+                "emoji_name": sentiment_result.get("emoji_name", "mood_indifferent"),
+                "emotions": sentiment_result.get("emotions", []),
+                "reasoning": sentiment_result.get("reasoning", "No reasoning provided"),
+                "key_indicators": sentiment_result.get("key_indicators", []),
+                "context": sentiment_result.get("context", "general"),
+                "urgency_level": sentiment_result.get("urgency_level", "low"),
+                "actionable": sentiment_result.get("actionable", False),
+                "local_relevance": sentiment_result.get("local_relevance", "general"),
                 "location_context": location_context,
                 "source": article.source,
                 "published_at": article.published_at.isoformat(),
-                "analysis_timestamp": datetime.now().isoformat()
+                "analysis_timestamp": datetime.now().isoformat(),
+                "method": sentiment_result.get("method", "enhanced_mood_analysis")
             }
             
             return enriched_analysis
@@ -808,14 +846,28 @@ class WorkingAIService:
     
     def _create_fallback_sentiment_analysis(self, article: NewsArticle) -> Dict[str, Any]:
         """Create fallback sentiment analysis when LLM is not available"""
+        location_context = self._extract_location_from_content(article.content)
+        
         return {
             "sentiment": "neutral",
-            "confidence": 0.5,
-            "emotions": {"neutral": 1.0},
-            "location_context": self._extract_location_from_content(article.content),
+            "confidence_score": 0.3,
+            "mood": "indifferent",
+            "mood_confidence": 0.3,
+            "emoji": "😐",
+            "emoji_unicode": "\\U0001F610",
+            "emoji_name": "mood_indifferent",
+            "emotions": [],
+            "reasoning": "Fallback analysis - LLM not available",
+            "key_indicators": [],
+            "context": "general",
+            "urgency_level": "low",
+            "actionable": False,
+            "local_relevance": "general",
+            "location_context": location_context,
             "source": article.source,
             "published_at": article.published_at.isoformat(),
             "analysis_timestamp": datetime.now().isoformat(),
+            "method": "fallback_analysis",
             "fallback": True
         }
 
@@ -1124,6 +1176,9 @@ class WorkingVectorDatabase:
                     credibility_score REAL DEFAULT 0.5,
                     ai_analysis TEXT,
                     sentiment_analysis TEXT,
+                    mood TEXT,
+                    emoji TEXT,
+                    emoji_unicode TEXT,
                     embedding_id INTEGER
                 )
             ''')
@@ -1200,18 +1255,33 @@ class WorkingVectorDatabase:
                     if cursor.fetchone():
                         continue
                     
+                    # Ensure all values are properly typed for database insertion
+                    title = str(article.title) if article.title else None
+                    content = str(article.content) if article.content else None
+                    url = str(article.url) if article.url else None
+                    source = str(article.source) if article.source else None
+                    published_at = article.published_at.isoformat() if article.published_at else None
+                    category = str(article.category) if article.category else None
+                    sentiment = float(article.sentiment) if article.sentiment is not None else None
+                    content_hash = str(article.content_hash) if article.content_hash else None
+                    credibility_score = float(article.credibility_score) if article.credibility_score is not None else 0.5
+                    ai_analysis_json = json.dumps(article.ai_analysis) if article.ai_analysis else None
+                    sentiment_analysis_json = json.dumps(article.sentiment_analysis) if article.sentiment_analysis else None
+                    mood = str(article.mood) if article.mood else 'indifferent'
+                    emoji = str(article.emoji) if article.emoji else '😐'
+                    emoji_unicode = str(article.emoji_unicode) if article.emoji_unicode else '\\U0001F610'
+                    
                     # Insert article
                     cursor.execute('''
                         INSERT INTO articles 
                         (title, content, url, source, published_at, category, 
-                         sentiment, content_hash, credibility_score, ai_analysis, sentiment_analysis)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         sentiment, content_hash, credibility_score, ai_analysis, sentiment_analysis,
+                         mood, emoji, emoji_unicode)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ''', (
-                        article.title, article.content, article.url, article.source,
-                        article.published_at.isoformat(), article.category, article.sentiment,
-                        article.content_hash, article.credibility_score,
-                        json.dumps(article.ai_analysis) if article.ai_analysis else None,
-                        json.dumps(article.sentiment_analysis) if article.sentiment_analysis else None
+                        title, content, url, source, published_at, category, sentiment,
+                        content_hash, credibility_score, ai_analysis_json, sentiment_analysis_json,
+                        mood, emoji, emoji_unicode
                     ))
                     
                     article_id = cursor.lastrowid
@@ -1226,6 +1296,11 @@ class WorkingVectorDatabase:
                     
                 except Exception as e:
                     logger.error(f"Error storing article {article.title}: {e}")
+                    logger.error(f"Article data: title={type(article.title)}, content={type(article.content)}, "
+                               f"url={type(article.url)}, source={type(article.source)}, "
+                               f"category={type(article.category)}, sentiment={type(article.sentiment)}, "
+                               f"mood={type(article.mood)}, emoji={type(article.emoji)}, "
+                               f"emoji_unicode={type(article.emoji_unicode)}")
             
             conn.commit()
             conn.close()
@@ -1344,7 +1419,8 @@ class WorkingVectorDatabase:
             # Direct SQL query
             query = f'''
                 SELECT id, title, content, url, source, published_at, category, 
-                       sentiment, ai_analysis, sentiment_analysis, credibility_score
+                       sentiment, ai_analysis, sentiment_analysis, credibility_score,
+                       mood, emoji, emoji_unicode
                 FROM articles 
                 WHERE {where_clause}
                 ORDER BY published_at DESC
@@ -1367,7 +1443,10 @@ class WorkingVectorDatabase:
                     'sentiment': row[7],
                     'ai_analysis': json.loads(row[8]) if row[8] else None,
                     'sentiment_analysis': json.loads(row[9]) if row[9] else None,
-                    'credibility_score': row[10]
+                    'credibility_score': row[10],
+                    'mood': row[11],
+                    'emoji': row[12],
+                    'emoji_unicode': row[13]
                 })
             
             conn.close()
@@ -1385,7 +1464,8 @@ class WorkingVectorDatabase:
             
             query = '''
                 SELECT id, title, content, url, source, published_at, category, 
-                       sentiment, ai_analysis, sentiment_analysis, credibility_score
+                       sentiment, ai_analysis, sentiment_analysis, credibility_score,
+                       mood, emoji, emoji_unicode
                 FROM articles 
                 WHERE category = ?
                 ORDER BY published_at DESC
@@ -1408,7 +1488,10 @@ class WorkingVectorDatabase:
                     'sentiment': row[7],
                     'ai_analysis': json.loads(row[8]) if row[8] else None,
                     'sentiment_analysis': json.loads(row[9]) if row[9] else None,
-                    'credibility_score': row[10]
+                    'credibility_score': row[10],
+                    'mood': row[11],
+                    'emoji': row[12],
+                    'emoji_unicode': row[13]
                 })
             
             conn.close()
@@ -1426,7 +1509,8 @@ class WorkingVectorDatabase:
             
             query = '''
                 SELECT id, title, content, url, source, published_at, category, 
-                       sentiment, ai_analysis, sentiment_analysis, credibility_score
+                       sentiment, ai_analysis, sentiment_analysis, credibility_score,
+                       mood, emoji, emoji_unicode
                 FROM articles 
                 ORDER BY published_at DESC
                 LIMIT ? OFFSET ?
@@ -1448,7 +1532,10 @@ class WorkingVectorDatabase:
                     'sentiment': row[7],
                     'ai_analysis': json.loads(row[8]) if row[8] else None,
                     'sentiment_analysis': json.loads(row[9]) if row[9] else None,
-                    'credibility_score': row[10]
+                    'credibility_score': row[10],
+                    'mood': row[11],
+                    'emoji': row[12],
+                    'emoji_unicode': row[13]
                 })
             
             conn.close()
@@ -1456,6 +1543,52 @@ class WorkingVectorDatabase:
             
         except Exception as e:
             logger.error(f"Error querying all articles: {e}")
+            return []
+    
+    def query_articles_by_mood(self, mood_type: str, limit: int = 10) -> List[Dict]:
+        """Direct SQLite query for articles by mood"""
+        try:
+            conn = sqlite3.connect(f'{self.db_path}/metadata.db')
+            cursor = conn.cursor()
+            
+            # Direct SQL query for mood
+            query = '''
+                SELECT id, title, content, url, source, published_at, category, 
+                       sentiment, ai_analysis, sentiment_analysis, credibility_score,
+                       mood, emoji, emoji_unicode
+                FROM articles 
+                WHERE mood = ?
+                ORDER BY published_at DESC
+                LIMIT ?
+            '''
+            
+            cursor.execute(query, (mood_type.lower(), limit))
+            rows = cursor.fetchall()
+            
+            results = []
+            for row in rows:
+                results.append({
+                    'id': row[0],
+                    'title': row[1],
+                    'content': row[2],
+                    'url': row[3],
+                    'source': row[4],
+                    'published_at': row[5],
+                    'category': row[6],
+                    'sentiment': row[7],
+                    'ai_analysis': json.loads(row[8]) if row[8] else None,
+                    'sentiment_analysis': json.loads(row[9]) if row[9] else None,
+                    'credibility_score': row[10],
+                    'mood': row[11],
+                    'emoji': row[12],
+                    'emoji_unicode': row[13]
+                })
+            
+            conn.close()
+            return results
+            
+        except Exception as e:
+            logger.error(f"Error querying articles by mood: {e}")
             return []
 
 class WorkingAutonomousAgent3Service:
@@ -1702,6 +1835,12 @@ class WorkingAutonomousAgent3Service:
                         article.sentiment = ai_analysis.get('sentiment', article.sentiment)
                         article.credibility_score = ai_analysis.get('credibility_score', article.credibility_score)
                         article.sentiment_analysis = ai_analysis.get('sentiment_analysis')
+                        
+                        # Extract mood and emoji from sentiment analysis
+                        if article.sentiment_analysis:
+                            article.mood = article.sentiment_analysis.get('mood', 'indifferent')
+                            article.emoji = article.sentiment_analysis.get('emoji', '😐')
+                            article.emoji_unicode = article.sentiment_analysis.get('emoji_unicode', '\\U0001F610')
                     
                     processed_articles.append(article)
                     
@@ -1729,6 +1868,12 @@ class WorkingAutonomousAgent3Service:
                         article.sentiment = ai_analysis.get('sentiment', article.sentiment)
                         article.credibility_score = ai_analysis.get('credibility_score', article.credibility_score)
                         article.sentiment_analysis = ai_analysis.get('sentiment_analysis')
+                        
+                        # Extract mood and emoji from sentiment analysis
+                        if article.sentiment_analysis:
+                            article.mood = article.sentiment_analysis.get('mood', 'indifferent')
+                            article.emoji = article.sentiment_analysis.get('emoji', '😐')
+                            article.emoji_unicode = article.sentiment_analysis.get('emoji_unicode', '\\U0001F610')
                     
                     processed_articles.append(article)
                     
@@ -1928,6 +2073,10 @@ class WorkingAutonomousAgent3Service:
     def get_all_articles_direct(self, limit: int = 10, offset: int = 0) -> List[Dict]:
         """Direct SQLite query for all articles with pagination"""
         return self.vector_db.get_all_articles(limit, offset)
+    
+    def query_articles_by_mood(self, mood_type: str, limit: int = 10) -> List[Dict]:
+        """Query articles by mood directly from database"""
+        return self.vector_db.query_articles_by_mood(mood_type, limit)
 
 # Global service instance
 service = None

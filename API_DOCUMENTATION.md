@@ -321,6 +321,28 @@ GET /api/v1/agent3/articles/sentiment/{sentiment_type}?limit=10
 GET /api/v1/agent3/articles/sentiment/positive?limit=15
 ```
 
+**Response includes mood and emoji:**
+```json
+{
+  "id": 1,
+  "title": "Amazing weather in Bangalore today!",
+  "content": "The sun is shining and the temperature is perfect...",
+  "sentiment": "positive",
+  "mood": "joyful",
+  "emoji": "😊",
+  "emoji_unicode": "\\U0001F60A",
+  "emoji_name": "mood_joyful",
+  "sentiment_analysis": {
+    "sentiment": "positive",
+    "confidence_score": 0.85,
+    "mood": "joyful",
+    "mood_confidence": 0.80,
+    "emoji": "😊",
+    "reasoning": "Text expresses happiness and love for the city"
+  }
+}
+```
+
 #### Get Articles by Category (Direct SQLite)
 ```http
 GET /api/v1/agent3/articles/category/{category}?limit=10
@@ -343,6 +365,34 @@ GET /api/v1/agent3/articles/all?limit=10&offset=0
 **Parameters:**
 - `limit`: Number of articles to return (default: 10)
 - `offset`: Pagination offset (default: 0)
+
+#### Get Articles by Mood (Direct SQLite)
+```http
+GET /api/v1/agent3/articles/mood/{mood_type}?limit=10
+```
+
+**Parameters:**
+- `mood_type`: `joyful`, `excited`, `grateful`, `optimistic`, `proud`, `relieved`, `inspired`, `peaceful`, `frustrated`, `angry`, `sad`, `worried`, `disappointed`, `confused`, `anxious`, `exhausted`, `curious`, `surprised`, `indifferent`, `focused`, `calm`
+- `limit`: Number of articles to return (default: 10)
+
+**Example:**
+```http
+GET /api/v1/agent3/articles/mood/joyful?limit=10
+```
+
+**Response:**
+```json
+{
+  "id": 1,
+  "title": "Amazing weather in Bangalore today!",
+  "content": "The sun is shining and the temperature is perfect...",
+  "sentiment": "positive",
+  "mood": "joyful",
+  "emoji": "😊",
+  "emoji_unicode": "\\U0001F60A",
+  "emoji_name": "mood_joyful"
+}
+```
 
 ---
 

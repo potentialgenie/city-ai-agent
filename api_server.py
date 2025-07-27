@@ -201,6 +201,7 @@ class Agent3ManualFetchResponse(BaseModel):
     execution_time: float
     error: Optional[str] = None
     timestamp: str
+    note: Optional[str] = None
 
 # Conflict Detector Models
 class ConflictDetectorStatusResponse(BaseModel):
@@ -709,21 +710,20 @@ def get_agent3_service():
         return agent3_service
 
 async def start_agent3_service_async():
-    """Start Agent-3 service asynchronously with timeout protection"""
+    """Start Agent-3 service asynchronously in background"""
     service = get_agent3_service()
     if not service:
-        raise HTTPException(status_code=500, detail="Agent-3 service not available")
+        logger.error("Agent-3 service not available")
+        return False
     
     try:
-        # Start service with timeout protection
-        await asyncio.wait_for(service.start_service(), timeout=30.0)
+        # Start service without timeout since it runs in background
+        await service.start_service()
+        logger.info("Agent-3 service started successfully in background")
         return True
-    except asyncio.TimeoutError:
-        logger.error("Timeout starting Agent-3 service")
-        raise HTTPException(status_code=408, detail="Timeout starting Agent-3 service")
     except Exception as e:
-        logger.error(f"Error starting Agent-3 service: {e}")
-        raise HTTPException(status_code=500, detail=f"Error starting Agent-3 service: {str(e)}")
+        logger.error(f"Error starting Agent-3 service in background: {e}")
+        return False
 
 async def stop_agent3_service_async():
     """Stop Agent-3 service asynchronously with timeout protection"""
@@ -837,46 +837,42 @@ async def get_agent3_status():
         raise HTTPException(status_code=500, detail=f"Error getting Agent-3 status: {str(e)}")
 
 @app.post("/api/v1/agent3/start")
-async def start_agent3_service(request: Agent3StartRequest):
-    """Start Agent-3 service and conflict detector"""
+async def start_agent3_service(request: Agent3StartRequest, background_tasks: BackgroundTasks):
+    """Start Agent-3 service and conflict detector as background tasks"""
     if not AGENT3_AVAILABLE:
         raise HTTPException(status_code=503, detail="Agent-3 service not available")
     
     try:
-        # Start Agent-3 service
-        await start_agent3_service_async()
+        # Add Agent-3 service start to background tasks
+        background_tasks.add_task(start_agent3_service_async)
         
-        # Start conflict detector if available
+        # Add conflict detector start to background tasks if available
         conflict_detector_started = False
         if CONFLICT_DETECTOR_AVAILABLE:
-            try:
-                await start_conflict_detector_async()
-                conflict_detector_started = True
-                logger.info("Conflict detector started successfully with Agent-3")
-            except Exception as e:
-                logger.warning(f"Failed to start conflict detector: {e}")
+            background_tasks.add_task(start_conflict_detector_async)
+            conflict_detector_started = True
+            logger.info("Conflict detector start added to background tasks")
         
         return {
-            "message": "Agent-3 service started successfully",
+            "message": "Agent-3 service starting in background",
             "conflict_detector_started": conflict_detector_started,
             "auto_start": request.auto_start,
-            "timestamp": datetime.now().isoformat()
+            "timestamp": datetime.now().isoformat(),
+            "note": "Check status endpoint to monitor startup progress"
         }
         
-    except HTTPException:
-        raise
     except Exception as e:
-        logger.error(f"Error starting Agent-3 service: {e}")
-        raise HTTPException(status_code=500, detail=f"Error starting Agent-3 service: {str(e)}")
+        logger.error(f"Error scheduling Agent-3 service start: {e}")
+        raise HTTPException(status_code=500, detail=f"Error scheduling Agent-3 service start: {str(e)}")
 
 @app.post("/api/v1/agent3/stop")
 async def stop_agent3_service(request: Agent3StopRequest):
-    """Stop Agent-3 service and conflict detector"""
+    """Stop Agent-3 service and conflict detector synchronously"""
     if not AGENT3_AVAILABLE:
         raise HTTPException(status_code=503, detail="Agent-3 service not available")
     
     try:
-        # Stop Agent-3 service
+        # Stop Agent-3 service synchronously
         await stop_agent3_service_async()
         
         # Stop conflict detector if available
@@ -1069,9 +1065,49 @@ async def get_all_articles(limit: int = 10, offset: int = 0):
         logger.error(f"Error querying all articles: {e}")
         raise HTTPException(status_code=500, detail=f"Error querying articles: {str(e)}")
 
+@app.get("/api/v1/agent3/articles/mood/{mood_type}")
+async def get_articles_by_mood(mood_type: str, limit: int = 10):
+    """Get articles by mood type"""
+    if not AGENT3_AVAILABLE:
+        raise HTTPException(status_code=503, detail="Agent-3 service not available")
+    
+    service = get_agent3_service()
+    if not service:
+        raise HTTPException(status_code=500, detail="Agent-3 service not initialized")
+    
+    # Validate mood type
+    valid_moods = [
+        "joyful", "excited", "grateful", "optimistic", "proud", "relieved", "inspired", "peaceful",
+        "frustrated", "angry", "sad", "worried", "disappointed", "confused", "anxious", "exhausted",
+        "curious", "surprised", "indifferent", "focused", "calm"
+    ]
+    
+    if mood_type.lower() not in valid_moods:
+        raise HTTPException(
+            status_code=400, 
+            detail=f"Invalid mood type. Must be one of: {', '.join(valid_moods)}"
+        )
+    
+    try:
+        # Direct database query
+        results = service.query_articles_by_mood(mood_type.lower(), limit)
+        
+        return {
+            "status": "success",
+            "mood_type": mood_type.lower(),
+            "limit": limit,
+            "total_found": len(results),
+            "articles": results,
+            "timestamp": datetime.now().isoformat()
+        }
+        
+    except Exception as e:
+        logger.error(f"Error querying articles by mood: {e}")
+        raise HTTPException(status_code=500, detail=f"Error querying articles: {str(e)}")
+
 @app.post("/api/v1/agent3/manual-fetch", response_model=Agent3ManualFetchResponse)
-async def manual_fetch_agent3_data():
-    """Trigger manual data fetch for Agent-3"""
+async def manual_fetch_agent3_data(background_tasks: BackgroundTasks):
+    """Trigger manual data fetch for Agent-3 as background task"""
     if not AGENT3_AVAILABLE:
         raise HTTPException(status_code=503, detail="Agent-3 service not available")
     
@@ -1080,35 +1116,24 @@ async def manual_fetch_agent3_data():
         raise HTTPException(status_code=500, detail="Agent-3 service not initialized")
     
     try:
-        start_time = time.time()
+        # Add manual fetch to background tasks
+        background_tasks.add_task(service._run_data_collection_job)
         
-        # Run data collection with timeout protection
-        await asyncio.wait_for(service._run_data_collection_job(), timeout=300.0)  # 5 minute timeout
-        
-        execution_time = time.time() - start_time
-        
-        # Get updated stats
-        stats = service.get_service_stats()
-        
-        response = Agent3ManualFetchResponse(
-            status="success",
-            collected=stats.get("total_articles_collected", 0),
-            processed=stats.get("total_articles_processed", 0),
-            stored=stats.get("total_articles_stored", 0),
-            bangalore_articles=stats.get("bangalore_articles", 0),
-            future_events=stats.get("future_events", 0),
-            execution_time=execution_time,
-            timestamp=datetime.now().isoformat()
+        return Agent3ManualFetchResponse(
+            status="scheduled",
+            collected=0,
+            processed=0,
+            stored=0,
+            bangalore_articles=0,
+            future_events=0,
+            execution_time=0.0,
+            timestamp=datetime.now().isoformat(),
+            note="Manual fetch scheduled in background. Check status endpoint for progress."
         )
         
-        return response
-        
-    except asyncio.TimeoutError:
-        logger.error("Timeout during manual fetch")
-        raise HTTPException(status_code=408, detail="Manual fetch timed out")
     except Exception as e:
-        logger.error(f"Error in manual fetch: {e}")
-        raise HTTPException(status_code=500, detail=f"Error in manual fetch: {str(e)}")
+        logger.error(f"Error scheduling manual fetch: {e}")
+        raise HTTPException(status_code=500, detail=f"Error scheduling manual fetch: {str(e)}")
 
 # Conflict Detector Endpoints
 @app.get("/api/v1/conflict-detector/status", response_model=ConflictDetectorStatusResponse)
