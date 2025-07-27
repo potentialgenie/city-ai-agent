@@ -248,33 +248,50 @@ class WorkingAIService:
         if not articles:
             return []
         
-        logger.info(f"Processing {len(articles)} articles individually to avoid JSON truncation")
+        total_articles = len(articles)
+        logger.info(f"🔄 Starting AI analysis for {total_articles} articles (individual processing)")
         results = []
         
         # Process articles individually for reliability
         for i, article in enumerate(articles):
+            current_article = i + 1
+            progress_percent = (current_article / total_articles) * 100
+            
             try:
+                logger.info(f"📊 AI Analysis Progress: {current_article}/{total_articles} ({progress_percent:.1f}%) - Processing: '{article.title[:50]}...'")
+                
                 if self.gemini_model:
                     # Use individual analysis instead of batch
                     analysis = await self.analyze_article_with_gemini(article)
+                    logger.info(f"✅ Article {current_article}/{total_articles} analyzed successfully")
                 else:
                     analysis = self._fallback_analysis(article)
+                    logger.info(f"⚠️ Article {current_article}/{total_articles} using fallback analysis")
                 
                 results.append(analysis)
                 
                 # Add small delay between requests to respect rate limits
                 if i < len(articles) - 1:
+                    logger.info(f"⏳ Waiting 1 second before next article...")
                     await asyncio.sleep(1)  # 1 second delay between articles
                     
             except Exception as e:
-                logger.error(f"Error processing article {i+1}: {e}")
+                logger.error(f"❌ Error processing article {current_article}/{total_articles}: {e}")
                 results.append(self._fallback_analysis(article))
         
+        logger.info(f"🎉 AI Analysis completed! Processed {total_articles} articles successfully")
         return results
     
     async def _analyze_with_gemini(self, article_text: str) -> Dict:
         """Analyze article using Gemini API with rate limit handling"""
         try:
+            # Extract title for logging
+            title_start = article_text.find("Title: ")
+            title_end = article_text.find("\n", title_start) if title_start != -1 else -1
+            title = article_text[title_start+7:title_end] if title_start != -1 and title_end != -1 else "Unknown"
+            
+            logger.info(f"🤖 Making Gemini API call for: '{title[:50]}...'")
+            
             prompt = f"""
             Analyze the following news article and provide a comprehensive analysis in JSON format:
 
@@ -302,18 +319,21 @@ class WorkingAIService:
             
             # Add timeout and rate limit handling
             try:
+                logger.info(f"⏳ Waiting for Gemini API response (30s timeout)...")
                 response = await asyncio.wait_for(
                     asyncio.to_thread(self.gemini_model.generate_content, prompt),
                     timeout=30.0  # 30 second timeout
                 )
+                logger.info(f"✅ Gemini API response received successfully")
             except asyncio.TimeoutError:
-                logger.warning("Gemini API request timed out, using fallback analysis")
+                logger.warning("⏰ Gemini API request timed out, using fallback analysis")
                 return self._fallback_analysis(NewsArticle("", "", "", "", datetime.now()))
             except Exception as api_error:
                 if "429" in str(api_error) or "quota" in str(api_error).lower():
-                    logger.warning("Gemini API rate limit reached, using fallback analysis")
+                    logger.warning("🚫 Gemini API rate limit reached, using fallback analysis")
                     return self._fallback_analysis(NewsArticle("", "", "", "", datetime.now()))
                 else:
+                    logger.error(f"❌ Gemini API error: {api_error}")
                     raise api_error
             
             if response.text:
@@ -791,18 +811,15 @@ class WorkingAIService:
             # Prepare text for sentiment analysis
             text_for_analysis = f"Title: {article.title}\n\nContent: {article.content}"
             
-            # Extract location context if available
-            location_context = self._extract_location_from_content(article.content)
-            
             # Perform enhanced sentiment analysis with mood detection and emoji
+            # Location extraction is now integrated into the sentiment analysis
             try:
                 # Try to use enhanced analyzer if available
                 if hasattr(self.sentiment_analyzer, 'analyze_sentiment_with_mood_and_emoji'):
                     sentiment_result = await asyncio.wait_for(
                         asyncio.to_thread(
                             self.sentiment_analyzer.analyze_sentiment_with_mood_and_emoji, 
-                            text_for_analysis, 
-                            location_context
+                            text_for_analysis
                         ),
                         timeout=20.0  # 20 second timeout for enhanced analysis
                     )
@@ -824,6 +841,13 @@ class WorkingAIService:
                     raise e
             
             # Enrich analysis with article metadata
+            # Extract location from sentiment analysis result
+            extracted_location = sentiment_result.get("extracted_location", "None")
+            if extracted_location and extracted_location.lower() not in ["none", "null", ""]:
+                location_context = extracted_location
+            else:
+                location_context = None
+            
             enriched_analysis = {
                 "sentiment": sentiment_result.get("sentiment", "neutral"),
                 "confidence_score": sentiment_result.get("confidence_score", 0.5),
@@ -840,6 +864,7 @@ class WorkingAIService:
                 "actionable": sentiment_result.get("actionable", False),
                 "local_relevance": sentiment_result.get("local_relevance", "general"),
                 "location_context": location_context,
+                "extracted_location": extracted_location,
                 "source": article.source,
                 "published_at": article.published_at.isoformat(),
                 "analysis_timestamp": datetime.now().isoformat(),
@@ -852,14 +877,80 @@ class WorkingAIService:
             logger.error(f"Error in sentiment analysis: {e}")
             return self._create_fallback_sentiment_analysis(article)
     
-    def _extract_location_from_content(self, content: str) -> Optional[str]:
-        """Extract location context from content"""
-        bangalore_keywords = ['bangalore', 'bengaluru', 'karnataka', 'south india']
+    async def _extract_location_from_content(self, content: str) -> Optional[str]:
+        """Extract location context from content using LLM analysis"""
+        try:
+            if not self.gemini_model:
+                # Fallback to keyword-based extraction
+                return self._extract_location_fallback(content)
+            
+            # Create a focused prompt for location extraction
+            location_prompt = f"""
+            Analyze the following news content and extract the primary location mentioned.
+            
+            CONTENT:
+            {content[:1000]}  # Limit content length for efficiency
+            
+            INSTRUCTIONS:
+            1. Identify the main location where the event/incident is happening
+            2. Focus on specific areas, neighborhoods, or landmarks in Bangalore/Karnataka
+            3. If multiple locations are mentioned, choose the most relevant one
+            4. Return ONLY the location name, nothing else
+            5. If no specific location is found, return "None"
+            
+            EXAMPLES:
+            - "Traffic jam in Koramangala" → "Koramangala"
+            - "New restaurant opens in Indiranagar" → "Indiranagar"
+            - "Protest in front of Vidhana Soudha" → "Vidhana Soudha"
+            - "Weather update for Bangalore" → "Bangalore"
+            - "National news about politics" → "None"
+            
+            LOCATION:"""
+            
+            # Use timeout to prevent hanging
+            response = await asyncio.wait_for(
+                asyncio.to_thread(self.gemini_model.generate_content, location_prompt),
+                timeout=10.0
+            )
+            
+            location = response.text.strip()
+            
+            # Clean up the response
+            if location.lower() in ['none', 'no location', 'not found', 'n/a', '']:
+                return None
+            
+            # Validate that it's a reasonable location name
+            if len(location) > 50 or len(location) < 2:
+                return None
+                
+            return location
+            
+        except asyncio.TimeoutError:
+            logger.warning("Timeout in location extraction, using fallback")
+            return self._extract_location_fallback(content)
+        except Exception as e:
+            logger.error(f"Error in LLM location extraction: {e}")
+            return self._extract_location_fallback(content)
+    
+    def _extract_location_fallback(self, content: str) -> Optional[str]:
+        """Fallback keyword-based location extraction"""
+        bangalore_keywords = [
+            'bangalore', 'bengaluru', 'karnataka', 'koramangala', 'whitefield', 
+            'indiranagar', 'jayanagar', 'basavanagudi', 'malleshwaram', 'rajajinagar',
+            'vijayanagar', 'hebbal', 'yeshwanthpur', 'peenya', 'electronic city',
+            'marathahalli', 'bellandur', 'sarjapur', 'hsr layout', 'btm layout',
+            'domlur', 'cunningham road', 'church street', 'commercial street', 
+            'brigade road', 'mg road', 'residency road', 'cubbon park', 'lalbagh',
+            'ub city', 'phoenix marketcity', 'orion mall', 'forum mall', 'mantri mall',
+            'vidhana soudha', 'cubbon park', 'lalbagh', 'bangalore palace'
+        ]
+        
         content_lower = content.lower()
         
+        # Find the most specific location mentioned
         for keyword in bangalore_keywords:
             if keyword in content_lower:
-                return "Bangalore"
+                return keyword.title()  # Return with proper capitalization
         
         return None
     
@@ -887,7 +978,8 @@ class WorkingAIService:
     
     def _create_fallback_sentiment_analysis(self, article: NewsArticle) -> Dict[str, Any]:
         """Create fallback sentiment analysis when LLM is not available"""
-        location_context = self._extract_location_from_content(article.content)
+        location_context = self._extract_location_fallback(article.content)
+        extracted_location = location_context if location_context else "None"
         
         return {
             "sentiment": "neutral",
@@ -905,6 +997,7 @@ class WorkingAIService:
             "actionable": False,
             "local_relevance": "general",
             "location_context": location_context,
+            "extracted_location": extracted_location,
             "source": article.source,
             "published_at": article.published_at.isoformat(),
             "analysis_timestamp": datetime.now().isoformat(),
@@ -1986,10 +2079,11 @@ class WorkingAutonomousAgent3Service:
         run_time = start_time
         
         try:
-            logger.info("Starting data collection job...")
+            logger.info("🚀 Starting data collection job...")
             
             # Collect articles from various sources
             all_articles = []
+            logger.info("📡 Step 1/4: Collecting articles from various sources...")
             
             async with self.collector:
                 # Google News
@@ -2024,12 +2118,15 @@ class WorkingAutonomousAgent3Service:
                 except Exception as e:
                     logger.error(f"Error fetching from AllEvents.in: {e}")
             
+            logger.info(f"📊 Step 2/4: Validating and processing {len(all_articles)} articles...")
             # Validate and process articles
             valid_articles = await self._validate_and_process_articles(all_articles)
             
+            logger.info(f"💾 Step 3/4: Storing {len(valid_articles)} articles in vector database...")
             # Store articles in vector database
             stored_count = self.vector_db.store_articles(valid_articles)
             
+            logger.info(f"📈 Step 4/4: Updating statistics and finalizing...")
             # Count sentiment statistics
             sentiment_stats = self._count_sentiment_statistics(valid_articles)
             
@@ -2058,9 +2155,11 @@ class WorkingAutonomousAgent3Service:
             self.stats.bangalore_articles += bangalore_count
             self.stats.future_events += future_events_count
             
-            logger.info(f"Data collection completed: {len(all_articles)} collected, "
+            logger.info(f"🎉 Data collection completed successfully!")
+            logger.info(f"📊 Summary: {len(all_articles)} collected, "
                        f"{len(valid_articles)} processed, {stored_count} stored, "
                        f"{bangalore_count} Bangalore-related, {future_events_count} future events")
+            logger.info(f"⏱️ Total duration: {duration:.2f} seconds")
             
         except Exception as e:
             duration = (datetime.now() - start_time).total_seconds()
@@ -2120,13 +2219,14 @@ class WorkingAutonomousAgent3Service:
                             article.emoji = article.sentiment_analysis.get('emoji', '😐')
                             article.emoji_unicode = article.sentiment_analysis.get('emoji_unicode', '\\U0001F610')
                     
-                    # Extract location information and get coordinates
-                    location_name = self.ai_service._extract_location_from_content(article.content)
-                    if location_name:
-                        article.location_name = location_name
-                        article.location_coordinates = self.ai_service._get_location_coordinates(location_name)
-                        if article.location_coordinates:
-                            logger.info(f"📍 Found location for article '{article.title}': {location_name} at {article.location_coordinates}")
+                    # Extract location information from sentiment analysis and get coordinates
+                    if article.sentiment_analysis and article.sentiment_analysis.get('extracted_location'):
+                        location_name = article.sentiment_analysis.get('extracted_location')
+                        if location_name and location_name.lower() not in ["none", "null", ""]:
+                            article.location_name = location_name
+                            article.location_coordinates = self.ai_service._get_location_coordinates(location_name)
+                            if article.location_coordinates:
+                                logger.info(f"📍 Found location for article '{article.title}': {location_name} at {article.location_coordinates}")
                     
                     processed_articles.append(article)
                     
@@ -2141,9 +2241,16 @@ class WorkingAutonomousAgent3Service:
             logger.error(f"Error in batch AI processing: {e}, falling back to individual processing")
             
             # Fallback to individual processing
+            logger.info(f"🔄 Falling back to individual processing for {len(valid_articles)} articles...")
             processed_articles = []
-            for article in valid_articles:
+            for i, article in enumerate(valid_articles):
+                current_article = i + 1
+                total_articles = len(valid_articles)
+                progress_percent = (current_article / total_articles) * 100
+                
                 try:
+                    logger.info(f"📊 Individual Processing Progress: {current_article}/{total_articles} ({progress_percent:.1f}%) - Processing: '{article.title[:50]}...'")
+                    
                     # AI analysis
                     ai_analysis = await self.ai_service.analyze_article_with_gemini(article)
                     article.ai_analysis = ai_analysis
@@ -2161,13 +2268,14 @@ class WorkingAutonomousAgent3Service:
                             article.emoji = article.sentiment_analysis.get('emoji', '😐')
                             article.emoji_unicode = article.sentiment_analysis.get('emoji_unicode', '\\U0001F610')
                     
-                    # Extract location information and get coordinates
-                    location_name = self.ai_service._extract_location_from_content(article.content)
-                    if location_name:
-                        article.location_name = location_name
-                        article.location_coordinates = self.ai_service._get_location_coordinates(location_name)
-                        if article.location_coordinates:
-                            logger.info(f"📍 Found location for article '{article.title}': {location_name} at {article.location_coordinates}")
+                    # Extract location information from sentiment analysis and get coordinates
+                    if article.sentiment_analysis and article.sentiment_analysis.get('extracted_location'):
+                        location_name = article.sentiment_analysis.get('extracted_location')
+                        if location_name and location_name.lower() not in ["none", "null", ""]:
+                            article.location_name = location_name
+                            article.location_coordinates = self.ai_service._get_location_coordinates(location_name)
+                            if article.location_coordinates:
+                                logger.info(f"📍 Found location for article '{article.title}': {location_name} at {article.location_coordinates}")
                     
                     processed_articles.append(article)
                     

@@ -70,7 +70,7 @@ class EnhancedSentimentAnalyzer:
             location_context = f" in {location}" if location else " in Bangalore"
             
             prompt = f"""
-Analyze the sentiment and mood of this text about Bangalore{location_context}. Consider the local context and cultural nuances.
+Analyze the sentiment, mood, and extract the primary location from this text about Bangalore{location_context}. Consider the local context and cultural nuances.
 
 Text: "{text}"
 
@@ -86,8 +86,17 @@ Provide a comprehensive analysis in this EXACT JSON format:
     "context": "What this text is about (traffic, weather, events, etc.)",
     "urgency_level": "low/medium/high",
     "actionable": true/false,
-    "local_relevance": "How relevant this is to Bangalore"
+    "local_relevance": "How relevant this is to Bangalore",
+    "extracted_location": "specific_location_name_or_null"
 }}
+
+LOCATION EXTRACTION RULES:
+- Extract the main location where the event/incident is happening
+- Focus on specific areas, neighborhoods, or landmarks in Bangalore/Karnataka
+- If multiple locations are mentioned, choose the most relevant one
+- Return specific location name (e.g., "Koramangala", "Indiranagar", "Vidhana Soudha")
+- If no specific location is found, return "None"
+- Examples: "Traffic jam in Koramangala" → "Koramangala", "National politics" → "None"
 
 Choose the mood from these options:
 POSITIVE: joyful, excited, grateful, optimistic, proud, relieved, inspired, peaceful
@@ -222,7 +231,8 @@ Response:"""
             "context": "general",
             "urgency_level": "low",
             "actionable": False,
-            "local_relevance": "general"
+            "local_relevance": "general",
+            "extracted_location": "None"
         }
         
         for field, default in required_fields.items():
@@ -286,6 +296,7 @@ Response:"""
             "urgency_level": "low",
             "actionable": False,
             "local_relevance": "general",
+            "extracted_location": "None",
             "emoji": emoji_data["emoji"],
             "emoji_unicode": emoji_data["unicode"],
             "emoji_name": emoji_data["name"],
