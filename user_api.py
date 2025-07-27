@@ -4,6 +4,7 @@ Provides REST API endpoints for user management, events, and conflict detection
 """
 
 from fastapi import FastAPI, HTTPException, Depends, status, Header
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, EmailStr
 from typing import List, Optional, Dict, Any
 from datetime import datetime, date, timedelta
@@ -22,11 +23,21 @@ app = FastAPI(
     version="1.0.0"
 )
 
+# Add CORS middleware
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:3000"],  # React app URL
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["*"],
+)
+
 # Initialize database
 user_db = UserDatabase()
 
 # Pydantic models for API requests/responses
 class UserCreateRequest(BaseModel):
+    user_id: Optional[str] = None  # Firebase UID
     username: str
     email: EmailStr
     interests: Optional[List[str]] = []
@@ -126,20 +137,28 @@ def dict_to_location(location_dict: Dict[str, Any]) -> Optional[Location]:
 async def create_user(request: UserCreateRequest):
     """Create a new user account"""
     try:
-        # Check if user already exists
+        # Check if user already exists by email
         existing_user = user_db.get_user(email=request.email)
         if existing_user:
             raise HTTPException(status_code=400, detail="User with this email already exists")
         
+        # Check if user already exists by user_id (if provided)
+        if request.user_id:
+            existing_user = user_db.get_user(user_id=request.user_id)
+            if existing_user:
+                raise HTTPException(status_code=400, detail="User with this ID already exists")
+        
+        # Check if username is taken
         existing_user = user_db.get_user(username=request.username)
         if existing_user:
             raise HTTPException(status_code=400, detail="Username already taken")
         
-        # Create user
+        # Create user with provided user_id (Firebase UID) or generate new one
         user_id = user_db.create_user(
             username=request.username,
             email=request.email,
-            interests=request.interests
+            interests=request.interests,
+            user_id=request.user_id  # Pass Firebase UID if provided
         )
         
         return {

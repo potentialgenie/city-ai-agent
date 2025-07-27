@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
+import { useNavigate } from 'react-router-dom';
 import Card from '../components/ui/Card';
 import Button from '../components/ui/Button';
 import { 
@@ -18,11 +19,22 @@ import {
   Zap,
   Check
 } from 'lucide-react';
+import toast from 'react-hot-toast';
 
 const InterestsPage = () => {
-  const { user } = useAuth();
+  const { user, updateUserInterests, userProfile, hasInterests } = useAuth();
+  const navigate = useNavigate();
   const [selectedInterests, setSelectedInterests] = useState(new Set());
   const [isSaving, setIsSaving] = useState(false);
+  const [isReadOnly, setIsReadOnly] = useState(false);
+
+  // Initialize interests if user already has them
+  React.useEffect(() => {
+    if (hasInterests && userProfile?.interests) {
+      setSelectedInterests(new Set(userProfile.interests));
+      setIsReadOnly(true);
+    }
+  }, [hasInterests, userProfile]);
 
   const interestCategories = [
     {
@@ -56,6 +68,12 @@ const InterestsPage = () => {
   ];
 
   const toggleInterest = (interestId) => {
+    // Don't allow changes if in read-only mode
+    if (isReadOnly) {
+      toast.error('Your interests have already been set. Contact support to make changes.');
+      return;
+    }
+
     const newSelected = new Set(selectedInterests);
     if (newSelected.has(interestId)) {
       newSelected.delete(interestId);
@@ -66,15 +84,18 @@ const InterestsPage = () => {
   };
 
   const handleSave = async () => {
+    if (selectedInterests.size < 3) {
+      toast.error('Please select at least 3 interests');
+      return;
+    }
+
     setIsSaving(true);
     try {
-      // Here you would save to Firebase/backend
-      console.log('Saving interests:', Array.from(selectedInterests));
+      const interestsArray = Array.from(selectedInterests);
+      await updateUserInterests(interestsArray);
       
-      // Simulate API call
-      await new Promise(resolve => setTimeout(resolve, 1500));
-      
-      // In a real app, you might redirect or show success message
+      // Navigate to dashboard after successful save
+      navigate('/dashboard');
     } catch (error) {
       console.error('Error saving interests:', error);
     } finally {
@@ -111,25 +132,57 @@ const InterestsPage = () => {
             <Zap className="w-8 h-8 text-white" />
           </div>
           <h1 className="text-3xl md:text-4xl font-heading font-bold gradient-text mb-4">
-            Tell us about your interests
+            {isReadOnly ? 'Your Selected Interests' : 'Tell us about your interests'}
           </h1>
           <p className="text-lg text-gray-600 max-w-2xl mx-auto">
-            Help us personalize your UrbanPulse AI experience by selecting the topics and activities 
-            that matter most to you. We'll use this to provide better recommendations and insights.
+            {isReadOnly 
+              ? 'Here are the interests you\'ve selected. These help us personalize your UrbanPulse AI experience with better recommendations and insights.'
+              : 'Help us personalize your UrbanPulse AI experience by selecting the topics and activities that matter most to you. We\'ll use this to provide better recommendations and insights.'
+            }
           </p>
         </div>
+
+        {/* Read-only indicator */}
+        {isReadOnly && (
+          <div className="mb-6">
+            <div className="max-w-2xl mx-auto bg-green-50 border border-green-200 rounded-lg p-4">
+              <div className="flex items-center space-x-3">
+                <div className="w-6 h-6 bg-green-100 rounded-full flex items-center justify-center">
+                  <Check className="w-4 h-4 text-green-600" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-medium text-green-800">Interests Set Successfully</h3>
+                  <p className="text-sm text-green-700">
+                    Your preferences are being used to personalize your UrbanPulse AI experience.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Progress Indicator */}
         <div className="mb-8">
           <div className="flex items-center justify-center space-x-2 text-sm text-gray-500">
-            <span>Select at least 3 interests to continue</span>
-            <div className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold ${
-              selectedInterests.size >= 3 
-                ? 'bg-green-100 text-green-600' 
-                : 'bg-gray-100 text-gray-500'
-            }`}>
-              {selectedInterests.size}
-            </div>
+            {isReadOnly ? (
+              <>
+                <span>You have selected {selectedInterests.size} interests</span>
+                <div className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold bg-green-100 text-green-600">
+                  ✓
+                </div>
+              </>
+            ) : (
+              <>
+                <span>Select at least 3 interests to continue</span>
+                <div className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold ${
+                  selectedInterests.size >= 3 
+                    ? 'bg-green-100 text-green-600' 
+                    : 'bg-gray-100 text-gray-500'
+                }`}>
+                  {selectedInterests.size}
+                </div>
+              </>
+            )}
           </div>
         </div>
 
@@ -148,7 +201,10 @@ const InterestsPage = () => {
                       <button
                         key={interest.id}
                         onClick={() => toggleInterest(interest.id)}
-                        className={`relative p-4 rounded-xl border-2 text-left ${getColorClasses(interest.color, isSelected)}`}
+                        className={`relative p-4 rounded-xl border-2 text-left ${getColorClasses(interest.color, isSelected)} ${
+                          isReadOnly ? 'cursor-default opacity-75' : 'cursor-pointer hover:scale-105'
+                        } transition-transform duration-200`}
+                        disabled={isReadOnly}
                       >
                         <div className="flex items-center space-x-3">
                           <div className="flex-shrink-0">
@@ -174,19 +230,38 @@ const InterestsPage = () => {
 
         {/* Action Buttons */}
         <div className="text-center space-y-4">
-          <Button
-            onClick={handleSave}
-            loading={isSaving}
-            disabled={selectedInterests.size < 3}
-            size="large"
-            className="px-8"
-          >
-            {isSaving ? 'Saving Your Preferences...' : 'Save & Continue'}
-          </Button>
-          
-          <p className="text-sm text-gray-500">
-            You can always change these preferences later in your profile settings.
-          </p>
+          {isReadOnly ? (
+            <>
+              <Button
+                onClick={() => navigate('/dashboard')}
+                size="large"
+                className="px-8"
+              >
+                Go to Dashboard
+              </Button>
+              
+              <p className="text-sm text-gray-500">
+                Your interests have been set and are being used to personalize your experience. 
+                Contact support if you need to make changes.
+              </p>
+            </>
+          ) : (
+            <>
+              <Button
+                onClick={handleSave}
+                loading={isSaving}
+                disabled={selectedInterests.size < 3}
+                size="large"
+                className="px-8"
+              >
+                {isSaving ? 'Saving Your Preferences...' : 'Save & Continue to Dashboard'}
+              </Button>
+              
+              <p className="text-sm text-gray-500">
+                You can always change these preferences later in your profile settings.
+              </p>
+            </>
+          )}
         </div>
 
         {/* Preview Section */}

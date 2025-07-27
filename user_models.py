@@ -222,9 +222,12 @@ class UserDatabase:
             
             conn.commit()
     
-    def create_user(self, username: str, email: str, interests: List[str] = None) -> str:
+    def create_user(self, username: str, email: str, interests: List[str] = None, user_id: str = None) -> str:
         """Create a new user without authentication"""
-        user_id = str(uuid.uuid4())
+        # Use provided user_id (Firebase UID) or generate new UUID
+        if user_id is None:
+            user_id = str(uuid.uuid4())
+        
         
         with sqlite3.connect(self.db_path) as conn:
             cursor = conn.cursor()

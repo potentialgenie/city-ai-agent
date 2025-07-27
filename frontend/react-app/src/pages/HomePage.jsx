@@ -84,14 +84,9 @@ const HomePage = () => {
 
             {/* CTA Buttons */}
             <div className="flex flex-col sm:flex-row gap-4 justify-center">
-              <Link to="/signup">
-                <Button size="large" icon={<ArrowRight className="w-4 h-4" />}>
-                  Get Started Free
-                </Button>
-              </Link>
               <Link to="/login">
-                <Button variant="secondary" size="large">
-                  Sign In
+                <Button size="large" icon={<ArrowRight className="w-4 h-4" />}>
+                  Get Started with Google
                 </Button>
               </Link>
             </div>
@@ -149,7 +144,7 @@ const HomePage = () => {
               </div>
 
               <div className="mt-8">
-                <Link to="/signup">
+                <Link to="/login">
                   <Button size="large" icon={<ArrowRight className="w-4 h-4" />}>
                     Start Your Journey
                   </Button>
@@ -185,7 +180,7 @@ const HomePage = () => {
             Join our community and start getting intelligent insights about your city today.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
-            <Link to="/signup">
+            <Link to="/login">
               <Button 
                 variant="secondary" 
                 size="large"
